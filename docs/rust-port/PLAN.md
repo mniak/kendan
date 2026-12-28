@@ -8,6 +8,13 @@
 
 ### Execution kickoff
 
+UI direction confirmed after preview review: use the original SVG tool icons inside
+circular theme-coloured buttons along the selection perimeter. Place tools in the
+original bottom/right/top/left order, falling back inside when screen edges leave
+no room. Keep colour/thickness controls in a toggled settings panel. A rectangular
+text-button toolbar is not the target design. Each occupied button/panel has its own
+hit region so empty space inside the surrounding ring remains drawable.
+
 Implementation starts on `feat/rust-port`. The first delivery is a tested foundation
 and an eframe editor preview, not a claim that all nine release phases are complete.
 The integrator owns workspace manifests, crate roots and the shared lockfile.

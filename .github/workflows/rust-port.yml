@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - 'flameshot-rs/**'
+      - 'data/img/material/**'
       - '.github/workflows/rust-port.yml'
   pull_request:
     paths:
       - 'flameshot-rs/**'
+      - 'data/img/material/**'
       - '.github/workflows/rust-port.yml'
 
 permissions:

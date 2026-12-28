@@ -487,6 +487,13 @@ Range is 1–50.
 
 Required reproductions:
 
+- **Toolbar appearance (confirmed after preview review):** original SVG icons inside
+  circular buttons, using the configured UI colour, placed along the selection edges.
+  Action names and shortcuts appear in tooltips rather than persistent text buttons.
+  Colour and thickness controls live in the toggled settings panel. Hide the tool ring
+  until a region exists. Occupied buttons must not block input in the empty space
+  between them or within the selected image.
+
 - **Selection widget** is MARGIN larger than the logical selection on all four sides so
   corner handles fit inside it, where `MARGIN = buttonBaseSize() * 0.6 / 2` and
   `buttonBaseSize() = font lineSpacing × 2.2`. Sides are a bitmask

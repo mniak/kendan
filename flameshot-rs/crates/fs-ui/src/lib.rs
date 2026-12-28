@@ -2,6 +2,7 @@
 
 mod document;
 mod preview;
+mod toolbar;
 
 pub fn run_preview() -> eframe::Result {
     run_preview_with_config(fs_config::Config::default().editor().clone())
@@ -18,6 +19,9 @@ pub fn run_preview_with_config(config: fs_config::EditorConfig) -> eframe::Resul
                 .with_fullscreen(false),
             ..Default::default()
         },
-        Box::new(move |_| Ok(Box::new(preview::Preview::new(config)))),
+        Box::new(move |cc| {
+            egui_extras::install_image_loaders(&cc.egui_ctx);
+            Ok(Box::new(preview::Preview::new(config)))
+        }),
     )
 }

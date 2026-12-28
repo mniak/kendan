@@ -1,9 +1,10 @@
 use crate::document::{
     Annotation, CANVAS_SIZE, Document, Gesture, GestureKind, Handle, History, Tool, canvas_bounds,
 };
+use crate::toolbar::{self, Action, ButtonStyle, ToolbarRegions};
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Event, FontId, Key, Order, Painter, PointerButton, Pos2,
-    Rect, Sense, Shape, Stroke, StrokeKind, Vec2, pos2, vec2,
+    Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2,
 };
 
 pub(crate) struct Preview {
@@ -12,7 +13,7 @@ pub(crate) struct Preview {
     tool: Tool,
     color: Color32,
     thickness: f32,
-    toolbar_size: Vec2,
+    settings_open: bool,
     ui_color: Color32,
     contrast_ui_color: Color32,
     contrast_opacity: u8,
@@ -27,7 +28,7 @@ impl Preview {
             tool: Tool::Select,
             color: color32(config.draw_color),
             thickness: config.draw_thickness.clamp(1, 30) as f32,
-            toolbar_size: vec2(560.0, 100.0),
+            settings_open: false,
             ui_color: color32(config.ui_color),
             contrast_ui_color: color32(config.contrast_ui_color),
             contrast_opacity: config.contrast_opacity,
@@ -75,6 +76,7 @@ impl Preview {
 
     fn cancel_selection(&mut self) {
         self.gesture = None;
+        self.settings_open = false;
         let mut next = self.history.document.clone();
         next.selection = None;
         self.history.commit(next);
@@ -134,93 +136,91 @@ impl Preview {
         });
     }
 
-    fn toolbar(&mut self, ctx: &egui::Context, canvas: Canvas) -> Rect {
-        let bounds = canvas.rect.shrink(8.0);
-        let selected = self
-            .document()
-            .selection
-            .map(|rect| canvas.screen_rect(rect));
-        let anchor = selected.unwrap_or(bounds);
-        let x = (anchor.center().x - self.toolbar_size.x / 2.0).clamp(
-            bounds.left(),
-            (bounds.right() - self.toolbar_size.x).max(bounds.left()),
-        );
-        let preferred_y = if selected.is_none() {
-            bounds.top()
-        } else if anchor.bottom() + 12.0 + self.toolbar_size.y <= bounds.bottom() {
-            anchor.bottom() + 12.0
-        } else if anchor.top() - 12.0 - self.toolbar_size.y >= bounds.top() {
-            anchor.top() - 12.0 - self.toolbar_size.y
-        } else {
-            bounds.bottom() - self.toolbar_size.y
+    fn toolbar(&mut self, ctx: &egui::Context, canvas: Canvas) -> ToolbarRegions {
+        let Some(selection) = self.document().selection else {
+            return ToolbarRegions::default();
         };
-        let position = pos2(x, preferred_y.max(bounds.top()));
-        let result = egui::Area::new(egui::Id::unique("preview_tools"))
-            .order(Order::Foreground)
-            .fixed_pos(position)
-            .movable(false)
-            .show(ctx, |ui| {
-                ui.visuals_mut().selection.bg_fill = self.ui_color;
-                ui.visuals_mut().selection.stroke = Stroke::new(1.0, contrast_text(self.ui_color));
-                ui.visuals_mut().widgets.active.bg_fill = self.ui_color;
-                ui.visuals_mut().widgets.active.fg_stroke =
-                    Stroke::new(1.0, contrast_text(self.ui_color));
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(540.0_f32.min((bounds.width() - 20.0).max(200.0)));
-                    ui.add_enabled_ui(self.gesture.is_none(), |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            for (tool, name) in Tool::ALL {
-                                ui.selectable_value(&mut self.tool, tool, name);
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Color");
-                            ui.color_edit_button_srgba(&mut self.color);
+        if self.gesture.is_some() {
+            return ToolbarRegions::default();
+        }
+        let mut regions = ToolbarRegions {
+            buttons: toolbar::button_layout(
+                canvas.screen_rect(selection),
+                canvas.rect,
+                Action::ALL.len(),
+            ),
+            settings: None,
+        };
+        let mut clicked = None;
+        for (index, (&action, &rect)) in Action::ALL.iter().zip(&regions.buttons).enumerate() {
+            let enabled = match action {
+                Action::Undo => self.history.can_undo(),
+                Action::Redo => self.history.can_redo(),
+                Action::Clear => !self.history.document.annotations.is_empty(),
+                _ => true,
+            };
+            let selected = match action {
+                Action::Tool(tool) => self.tool == tool,
+                Action::Settings => self.settings_open,
+                _ => false,
+            };
+            if toolbar::circle_button(
+                ctx,
+                index,
+                rect,
+                action,
+                ButtonStyle {
+                    base: self.ui_color,
+                    active: self.contrast_ui_color,
+                    selected,
+                    enabled,
+                },
+            ) {
+                clicked = Some(action);
+            }
+        }
+        match clicked {
+            Some(Action::Tool(tool)) => self.tool = tool,
+            Some(Action::Undo) => self.history.undo(),
+            Some(Action::Redo) => self.history.redo(),
+            Some(Action::Clear) => self.clear(),
+            Some(Action::Cancel) => self.cancel_selection(),
+            Some(Action::Settings) => self.settings_open = !self.settings_open,
+            None => (),
+        }
+        if self.settings_open && self.document().selection.is_some() {
+            let rect = toolbar::settings_rect(canvas.rect, &regions.buttons, vec2(236.0, 126.0));
+            let result = egui::Area::new(egui::Id::unique("preview_tool_settings"))
+                .order(Order::Foreground)
+                .fixed_pos(rect.min)
+                .default_size(rect.size())
+                .movable(false)
+                .show(ctx, |ui| {
+                    ui.visuals_mut().selection.bg_fill = self.ui_color;
+                    ui.visuals_mut().selection.stroke =
+                        Stroke::new(1.0, contrast_text(self.ui_color));
+                    ui.visuals_mut().widgets.active.bg_fill = self.ui_color;
+                    ui.visuals_mut().widgets.active.fg_stroke =
+                        Stroke::new(1.0, contrast_text(self.ui_color));
+                    egui::Frame::popup(ui.style())
+                        .stroke(Stroke::new(1.0, self.ui_color))
+                        .show(ui, |ui| {
+                            ui.set_width(rect.width() - 16.0);
+                            ui.strong("Tool Settings");
+                            ui.separator();
+                            ui.horizontal(|ui| {
+                                ui.label("Color");
+                                ui.color_edit_button_srgba(&mut self.color);
+                            });
+                            ui.label("Thickness");
                             ui.add(
-                                egui::Slider::new(&mut self.thickness, 1.0..=30.0)
-                                    .text("Thickness"),
+                                egui::Slider::new(&mut self.thickness, 1.0..=30.0).suffix(" px"),
                             );
                         });
-                        ui.horizontal_wrapped(|ui| {
-                            if ui
-                                .add_enabled(self.history.can_undo(), egui::Button::new("Undo"))
-                                .on_hover_text("Ctrl/Cmd+Z")
-                                .clicked()
-                            {
-                                self.history.undo();
-                            }
-                            if ui
-                                .add_enabled(self.history.can_redo(), egui::Button::new("Redo"))
-                                .on_hover_text("Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y")
-                                .clicked()
-                            {
-                                self.history.redo();
-                            }
-                            if ui
-                                .add_enabled(
-                                    !self.history.document.annotations.is_empty(),
-                                    egui::Button::new("Clear annotations"),
-                                )
-                                .clicked()
-                            {
-                                self.clear();
-                            }
-                            if ui
-                                .add_enabled(
-                                    self.history.document.selection.is_some(),
-                                    egui::Button::new("Cancel selection"),
-                                )
-                                .on_hover_text("Esc; annotations are retained")
-                                .clicked()
-                            {
-                                self.cancel_selection();
-                            }
-                        });
-                    });
                 });
-            });
-        self.toolbar_size = result.response.rect.size();
-        result.response.rect
+            regions.settings = Some(result.response.rect);
+        }
+        regions
     }
 
     fn handle_at(&self, position: Pos2, scale: f32) -> Option<Handle> {
@@ -269,7 +269,13 @@ impl Preview {
         });
     }
 
-    fn pointer_input(&mut self, ui: &egui::Ui, canvas: Canvas, toolbar: Rect, popup_open: bool) {
+    fn pointer_input(
+        &mut self,
+        ui: &egui::Ui,
+        canvas: Canvas,
+        toolbar: &ToolbarRegions,
+        popup_open: bool,
+    ) {
         let ctx = ui.ctx();
         if !ctx.input(|input| input.focused) {
             self.gesture = None;
@@ -287,7 +293,7 @@ impl Preview {
                     if self.gesture.is_none()
                         && !popup_open
                         && canvas.rect.contains(pos)
-                        && !toolbar.expand(3.0).contains(pos)
+                        && !toolbar.contains(pos)
                         && ctx.layer_id_at(pos) == Some(ui.layer_id())
                     {
                         self.begin(canvas.local(pos), canvas.scale);
@@ -428,7 +434,7 @@ impl Preview {
             let popup_was_open = egui::Popup::is_any_open(ui.ctx());
             let toolbar = self.toolbar(ui.ctx(), canvas);
             let popup_open = popup_was_open || egui::Popup::is_any_open(ui.ctx());
-            self.pointer_input(ui, canvas, toolbar, popup_open);
+            self.pointer_input(ui, canvas, &toolbar, popup_open);
             self.paint(&ui.painter().with_clip_rect(canvas.rect), canvas);
         });
     }
@@ -439,12 +445,10 @@ fn color32(color: fs_config::Color) -> Color32 {
 }
 
 fn contrast_text(color: Color32) -> Color32 {
-    if 0.30 * f32::from(color.r()) + 0.59 * f32::from(color.g()) + 0.11 * f32::from(color.b())
-        > 127.5
-    {
-        Color32::BLACK
-    } else {
+    if toolbar::is_dark(color) {
         Color32::WHITE
+    } else {
+        Color32::BLACK
     }
 }
 
@@ -583,8 +587,9 @@ mod tests {
         canvas: Canvas,
         events: Vec<Event>,
         popup_open: bool,
-    ) -> Rect {
-        let mut toolbar = Rect::NOTHING;
+    ) -> ToolbarRegions {
+        egui_extras::install_image_loaders(ctx);
+        let mut toolbar = ToolbarRegions::default();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0))),
@@ -594,7 +599,7 @@ mod tests {
             |ui| {
                 ui.allocate_rect(canvas.rect, Sense::hover());
                 toolbar = preview.toolbar(ctx, canvas);
-                preview.pointer_input(ui, canvas, toolbar, popup_open);
+                preview.pointer_input(ui, canvas, &toolbar, popup_open);
                 preview.paint(&ui.painter().with_clip_rect(canvas.rect), canvas);
             },
         );
@@ -616,9 +621,10 @@ mod tests {
         let ctx = egui::Context::default();
         let mut preview = Preview::new(fs_config::EditorConfig::default());
         let canvas = Canvas::new(Rect::from_min_size(pos2(30.0, 120.0), CANVAS_SIZE));
+        preview.history.document.selection = Some(canvas_bounds());
         frame(&mut preview, &ctx, canvas, vec![], false);
         let toolbar = frame(&mut preview, &ctx, canvas, vec![], false);
-        let pos = toolbar.center();
+        let pos = toolbar.buttons[0].center();
         frame(
             &mut preview,
             &ctx,
@@ -638,6 +644,144 @@ mod tests {
         );
         assert!(preview.gesture.is_none());
         assert!(!preview.history.can_undo());
+    }
+
+    #[test]
+    fn tools_are_hidden_until_selection_and_while_dragging() {
+        let ctx = egui::Context::default();
+        let mut preview = Preview::new(fs_config::EditorConfig::default());
+        let canvas = Canvas::new(Rect::from_min_size(pos2(30.0, 120.0), CANVAS_SIZE));
+        let regions = frame(&mut preview, &ctx, canvas, vec![], false);
+        assert!(regions.buttons.is_empty());
+        assert!(regions.settings.is_none());
+        let start = canvas.screen(pos2(200.0, 200.0));
+        frame(&mut preview, &ctx, canvas, vec![button(start, true)], false);
+        let regions = frame(&mut preview, &ctx, canvas, vec![], false);
+        assert!(preview.gesture.is_some());
+        assert!(regions.buttons.is_empty());
+        assert!(regions.settings.is_none());
+        let end = canvas.screen(pos2(400.0, 400.0));
+        frame(&mut preview, &ctx, canvas, vec![button(end, false)], false);
+        let regions = frame(&mut preview, &ctx, canvas, vec![], false);
+        assert_eq!(regions.buttons.len(), toolbar::BUTTON_COUNT);
+    }
+
+    #[test]
+    fn circular_toolbar_does_not_block_the_image_between_its_buttons() {
+        for selection in [
+            Rect::from_center_size(canvas_bounds().center(), vec2(112.0, 112.0)),
+            canvas_bounds(),
+        ] {
+            let ctx = egui::Context::default();
+            let mut preview = Preview::new(fs_config::EditorConfig::default());
+            let canvas = Canvas::new(Rect::from_min_size(pos2(30.0, 120.0), CANVAS_SIZE));
+            preview.history.document.selection = Some(selection);
+            preview.tool = Tool::Pencil;
+            frame(&mut preview, &ctx, canvas, vec![], false);
+            let regions = frame(&mut preview, &ctx, canvas, vec![], false);
+            let start = canvas.screen(selection.center());
+            assert!(!regions.contains(start));
+            frame(
+                &mut preview,
+                &ctx,
+                canvas,
+                vec![Event::PointerMoved(start), button(start, true)],
+                false,
+            );
+            assert!(matches!(
+                preview.gesture.as_ref().map(|gesture| &gesture.kind),
+                Some(GestureKind::Draw)
+            ));
+            let end = start + vec2(10.0, 10.0);
+            frame(
+                &mut preview,
+                &ctx,
+                canvas,
+                vec![Event::PointerMoved(end), button(end, false)],
+                false,
+            );
+            assert_eq!(preview.history.document.annotations.len(), 1);
+        }
+    }
+
+    fn click(preview: &mut Preview, ctx: &egui::Context, canvas: Canvas, position: Pos2) {
+        frame(
+            preview,
+            ctx,
+            canvas,
+            vec![Event::PointerMoved(position), button(position, true)],
+            false,
+        );
+        assert!(preview.gesture.is_none());
+        frame(preview, ctx, canvas, vec![button(position, false)], false);
+        assert!(preview.gesture.is_none());
+    }
+
+    #[test]
+    fn gear_toggles_compact_settings_and_panel_does_not_start_a_gesture() {
+        let ctx = egui::Context::default();
+        let mut preview = Preview::new(fs_config::EditorConfig::default());
+        let canvas = Canvas::new(Rect::from_min_size(pos2(30.0, 120.0), CANVAS_SIZE * 0.65));
+        preview.history.document.selection = Some(canvas_bounds());
+        frame(&mut preview, &ctx, canvas, vec![], false);
+        let regions = frame(&mut preview, &ctx, canvas, vec![], false);
+        assert!(regions.settings.is_none());
+        let gear = regions.buttons.last().unwrap().center();
+        click(&mut preview, &ctx, canvas, gear);
+        assert!(preview.settings_open);
+        let regions = frame(&mut preview, &ctx, canvas, vec![], false);
+        let panel = regions.settings.unwrap();
+        assert!(canvas.rect.contains_rect(panel));
+        assert!(panel.width() < 260.0 && panel.height() < 150.0);
+        assert!(regions.buttons.iter().all(|rect| !rect.intersects(panel)));
+        click(&mut preview, &ctx, canvas, panel.min + vec2(20.0, 12.0));
+        assert!(preview.settings_open);
+        click(&mut preview, &ctx, canvas, gear);
+        assert!(!preview.settings_open);
+        assert!(!preview.history.can_undo());
+    }
+
+    #[test]
+    fn icon_actions_preserve_tool_selection_and_history() {
+        let ctx = egui::Context::default();
+        let mut preview = Preview::new(fs_config::EditorConfig::default());
+        let canvas = Canvas::new(Rect::from_min_size(pos2(30.0, 120.0), CANVAS_SIZE));
+        preview.history.document.selection = Some(canvas_bounds());
+        frame(&mut preview, &ctx, canvas, vec![], false);
+        let regions = frame(&mut preview, &ctx, canvas, vec![], false);
+        for (index, action) in Action::ALL.iter().enumerate() {
+            if let Action::Tool(tool) = action {
+                click(&mut preview, &ctx, canvas, regions.buttons[index].center());
+                assert_eq!(preview.tool, *tool);
+            }
+        }
+        preview.tool = Tool::Pencil;
+        preview.begin(pos2(300.0, 200.0), canvas.scale);
+        let mut gesture = preview.gesture.take().unwrap();
+        gesture.update(pos2(330.0, 220.0));
+        preview.history.commit(gesture.finish().unwrap());
+        for (action, expected_count) in [
+            (Action::Undo, 0),
+            (Action::Redo, 1),
+            (Action::Clear, 0),
+            (Action::Undo, 1),
+        ] {
+            let index = Action::ALL
+                .iter()
+                .position(|value| *value == action)
+                .unwrap();
+            click(&mut preview, &ctx, canvas, regions.buttons[index].center());
+            assert_eq!(preview.history.document.annotations.len(), expected_count);
+        }
+        let index = Action::ALL
+            .iter()
+            .position(|value| *value == Action::Cancel)
+            .unwrap();
+        click(&mut preview, &ctx, canvas, regions.buttons[index].center());
+        assert!(preview.history.document.selection.is_none());
+        assert_eq!(preview.history.document.annotations.len(), 1);
+        preview.history.undo();
+        assert_eq!(preview.history.document.selection, Some(canvas_bounds()));
     }
 
     #[test]
