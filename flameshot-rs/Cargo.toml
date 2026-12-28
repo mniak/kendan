@@ -1,0 +1,13 @@
+[workspace]
+members = ["crates/fs-core", "crates/fs-config", "crates/fs-ui", "crates/fs-app"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+rust-version = "1.95"
+
+[workspace.dependencies]
+fs-config = { path = "crates/fs-config" }
+fs-ui = { path = "crates/fs-ui" }

@@ -1,0 +1,29 @@
+name: Rust port
+
+on:
+  push:
+    paths:
+      - 'flameshot-rs/**'
+      - '.github/workflows/rust-port.yml'
+  pull_request:
+    paths:
+      - 'flameshot-rs/**'
+      - '.github/workflows/rust-port.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: flameshot-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all --check
+      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
