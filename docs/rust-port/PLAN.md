@@ -6,6 +6,100 @@
 
 ## 1. Delivery rules and decisions
 
+### Wave B: image-backed editing
+
+Next requested tool: editable multiline text (`T`). Separate owners implement the
+cosmic-text raster/export/blur-order support and inline egui editing. The integrator
+connects cached committed rasters to the same exported text, adds dependencies and
+verifies cache and clipboard/PNG consistency. Text drafting does not rerasterize the
+whole capture. Commit is one history action, Escape cancels the draft, text shortcuts
+take priority over capture shortcuts, and Copy/Save buttons flush nonempty drafts.
+
+Requested next tools: image clipboard first, Gaussian blur second, incremental number
+stamps third. Native clipboard accepts validated straight RGBA and writes via arboard
+on macOS without clearing pasteboard ownership on local handle drop. UI queues Cmd+C
+and closes capture only after successful export/write. Blur is committed on mouse
+release and cached per unchanged annotation prefix; earlier annotations affect it,
+later ones render above it. Number stamps derive the next value from document state,
+with shared raster generation for display and export. Automated tests never replace
+the user's clipboard. Default colour/size controls affect new effects; full upstream
+counter-pointer and separate per-tool persisted settings remain later parity work.
+
+User accepted the preceding fluidity improvements and stopped further latency tuning.
+Removed the optional presentation-mode experiment and diagnostic timing logs; retain
+default vsync, static screenshot textures, vector interaction and optimised builds.
+
+Residual move latency investigation: event processing uses the latest pointer before
+paint and movement remains relative to the original rectangle. eframe 0.38 already
+defaults to low-latency presentation (AutoVsync, desired latency 1); setting those
+again would not be a fix. Keep event-driven repainting and vsync. Compare against
+optimised builds: the bundle builder now uses `--release`, and dev builds optimise
+dependencies. A regression test checks multiple movement events and release in their
+respective frames without cumulative delta. Native motion-to-photon latency remains
+unmeasured; do not claim parity with upstream from these tests.
+
+Interaction feedback: large captured images lagged while drawing. Keep capture
+textures immutable across selection and annotation edits, draw document annotations
+through the existing egui vector path, and defer full-resolution tiny-skia composition
+until export. There is one post-input refresh per frame. Only base-image upload or
+a backend texture-limit change can rebuild screenshot textures. Regression tests
+assert zero image texture updates during gestures, immediate current-endpoint shapes,
+and correct current-document export after undo/redo/clear. This deliberately separates
+interactive and export rasterizers; pixel-identical antialiasing is not claimed.
+
+Retina crash regression: a 3600×2338 capture was uploaded in the app-construction
+callback while egui still advertised its default 2048 texture limit. Prepare CPU
+pixels there, but upload during the first UI frame after backend input has supplied
+limits; eframe keeps the window hidden until that frame is painted. Tile images
+exceeding the actual texture limit rather than downsampling exports. Cache invalidation
+includes texture-limit changes, and tile updates must obey the limit as well.
+
+User-verified capture works, but a decorated editor was rejected as unlike Flameshot.
+The next correction makes `gui` a borderless floating overlay on the captured
+display's full native frame (including menu bar/Dock), above ordinary tiled windows,
+without switching to a fullscreen Space. Carry the display ID with the capture and
+resolve it to the matching NSScreen rather than guessing from display index. Remove
+headings, help controls and layout padding from capture mode; retain the synthetic
+`preview` window. Native window setup and canvas/input work have disjoint owners.
+Temporarily lower the overlay for native save dialogs and restore it on cancellation.
+
+Permission feedback: launching with `cargo run` did not present a distinct app entry
+for the user. Added `flameshot-rs/scripts/bundle-macos.py` to build and ad-hoc sign a
+development `Flameshot Rust.app` with bundle ID `dev.mniak.flameshot-rs`. Bundle build,
+signature verification and plist lint passed. No permission request was executed by
+the agent. Launch through `open`, enable the bundle in Privacy settings (or add with
+the available + control), and retain the same launch identity for capture. Ad-hoc
+rebuilds can invalidate grants; a bundle ID alone does not guarantee TCC persistence.
+
+After the circular-toolbar checkpoint was committed and pushed, three disjoint
+workers start `fs-platform` (native macOS capture), `fs-render` (tiny-skia composition
+and PNG encoding) and `fs-ui` (image-backed canvas and save interaction). The
+integrator owns CLI, Cargo manifests/lockfile and documentation. The shared image
+contract is width/height plus straight-alpha RGBA pixels; renderer entrypoints
+validate lengths, dimensions and allocation limits before converting to premultiplied
+storage. Native capture runs only on an explicit `gui` invocation, before editor
+creation, and never during automated verification.
+
+Use direct `objc2-screen-capture-kit` bindings for this slice: the inspected
+`screencapturekit` 12.0.2 package builds a Swift bridge, while direct bindings keep
+first-party integration in Rust. macOS 14 screenshot APIs need runtime availability
+checks and actionable permission errors. A decorated image editor is the first
+integration target; it does not close fullscreen-overlay or mixed-monitor focus gates.
+
+The earlier commit/push authorisation publishes the accepted toolbar checkpoint.
+New Wave B implementation remains uncommitted pending the next review.
+
+The joined Rust workspace passes 93 tests, including CoreGraphics conversion of
+artificial BGRA/grayscale buffers with padded rows, alpha and colour-space conversion,
+renderer PNG round trips and image-editor headless gestures. This does not establish
+live ScreenCaptureKit, TCC prompt or native save-dialog success. Each decoded RGBA
+buffer is limited to 256 MiB; simultaneous base/composite/texture allocations require
+additional memory and this limit is not a process-memory budget.
+Workspace Clippy with warnings denied and formatting checks also pass. The next
+acceptance step is an explicit manual `request-permission`, `monitors`, then `gui`
+run, checking upright colours, selected pixel dimensions and saved output. Following
+that, proceed to native fullscreen placement, clipboard and remaining tool parity.
+
 ### Execution kickoff
 
 UI direction confirmed after preview review: use the original SVG tool icons inside

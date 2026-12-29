@@ -1,11 +1,21 @@
 use crate::document::{
-    Annotation, CANVAS_SIZE, Document, Gesture, GestureKind, Handle, History, Tool, canvas_bounds,
+    Annotation, CANVAS_SIZE, Document, Gesture, GestureKind, Handle, History, Tool,
 };
+use crate::image_editor::{ImageEditor, RenderRevision, SaveState};
 use crate::toolbar::{self, Action, ButtonStyle, ToolbarRegions};
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Event, FontId, Key, Order, Painter, PointerButton, Pos2,
-    Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2,
+    Rect, Sense, Shape, Stroke, StrokeKind, Vec2, pos2, vec2,
 };
+use raw_window_handle::HasWindowHandle;
+use std::time::{Duration, Instant};
+
+struct TextDraft {
+    annotation: Annotation,
+    editing: Option<usize>,
+    focus: bool,
+    rect: Option<Rect>,
+}
 
 pub(crate) struct Preview {
     history: History,
@@ -13,11 +23,21 @@ pub(crate) struct Preview {
     tool: Tool,
     color: Color32,
     thickness: f32,
+    text_size: f32,
+    text_draft: Option<TextDraft>,
     settings_open: bool,
     ui_color: Color32,
     contrast_ui_color: Color32,
     contrast_opacity: u8,
     show_help: bool,
+    image: Option<ImageEditor>,
+    save: SaveState,
+    status: Option<String>,
+    status_started: Option<Instant>,
+    reported_image_error: Option<String>,
+    overlay_display: Option<u32>,
+    copy_requested: bool,
+    effects: crate::effects::EffectCache,
 }
 
 impl Preview {
@@ -28,11 +48,179 @@ impl Preview {
             tool: Tool::Select,
             color: color32(config.draw_color),
             thickness: config.draw_thickness.clamp(1, 30) as f32,
+            text_size: config.draw_font_size.saturating_add(8).clamp(8, 200) as f32,
+            text_draft: None,
             settings_open: false,
             ui_color: color32(config.ui_color),
             contrast_ui_color: color32(config.contrast_ui_color),
             contrast_opacity: config.contrast_opacity,
             show_help: config.show_help,
+            image: None,
+            save: SaveState::default(),
+            status: None,
+            status_started: None,
+            reported_image_error: None,
+            overlay_display: None,
+            copy_requested: false,
+            effects: crate::effects::EffectCache::default(),
+        }
+    }
+
+    pub fn with_image(image: fs_render::Image, config: fs_config::EditorConfig) -> Self {
+        let mut editor = Self::new(config);
+        editor.image = Some(ImageEditor::new(image));
+        editor
+    }
+
+    pub fn capture_overlay(
+        image: fs_render::Image,
+        config: fs_config::EditorConfig,
+        display_id: u32,
+    ) -> Result<Self, String> {
+        let mut editor = Self::with_image(image, config);
+        editor.overlay_display = Some(display_id);
+        if let Some(image) = &mut editor.image {
+            image.prepare()?;
+        }
+        Ok(editor)
+    }
+
+    fn set_status(&mut self, status: String) {
+        self.status = Some(status);
+        self.status_started = Some(Instant::now());
+    }
+
+    fn size(&self) -> Vec2 {
+        self.image.as_ref().map_or(CANVAS_SIZE, ImageEditor::size)
+    }
+
+    fn bounds(&self) -> Rect {
+        Rect::from_min_size(Pos2::ZERO, self.size())
+    }
+
+    fn request_save(&mut self) {
+        if !self.commit_text() {
+            return;
+        }
+        self.save.request(
+            self.image.is_some(),
+            self.history.document.selection,
+            self.gesture.is_some(),
+        );
+        if self.image.is_none() {
+            self.set_status("PNG Save is unavailable in the synthetic preview".into());
+        } else if self.history.document.selection.is_none() {
+            self.set_status("Select an image region before saving".into());
+        }
+    }
+
+    fn request_copy(&mut self) {
+        if !self.commit_text() {
+            return;
+        }
+        if self.image.is_some()
+            && self.history.document.selection.is_some()
+            && self.gesture.is_none()
+        {
+            self.copy_requested = true;
+        } else {
+            self.set_status("Select a captured image region before copying".into());
+        }
+    }
+
+    fn copy_requested(&mut self, ctx: &egui::Context) {
+        if !std::mem::take(&mut self.copy_requested) {
+            return;
+        }
+        let result = self
+            .history
+            .document
+            .selection
+            .ok_or_else(|| "Select a region before copying".to_string())
+            .and_then(|selection| {
+                self.image
+                    .as_ref()
+                    .ok_or_else(|| "No captured image".to_string())?
+                    .export(selection)
+            })
+            .and_then(|image| fs_platform::copy_image(image.width, image.height, &image.rgba));
+        match result {
+            Ok(()) if self.overlay_display.is_some() => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+            }
+            Ok(()) => self.set_status("Image copied to clipboard".into()),
+            Err(error) => self.set_status(format!("Could not copy image: {error}")),
+        }
+    }
+
+    fn refresh_image(&mut self, ctx: &egui::Context) {
+        let revision = RenderRevision {
+            history: self.history.revision,
+            gesture: 0,
+            update: None,
+        };
+        if let Some(image) = &mut self.image {
+            image.refresh(ctx, revision, &self.history.document.annotations);
+        }
+    }
+
+    fn save_requested(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if self.save != SaveState::Requested {
+            return;
+        }
+        if self.gesture.is_some() {
+            let status = self
+                .save
+                .finish(Some(Err("Finish drawing before saving".into())));
+            self.set_status(status);
+            return;
+        }
+        let Some(image) = &self.image else {
+            self.save = SaveState::Idle;
+            return;
+        };
+        let result = self
+            .history
+            .document
+            .selection
+            .ok_or_else(|| "Select an image region before saving".into())
+            .and_then(|selection| image.export(selection));
+        let overlay = self.overlay_display.is_some();
+        if overlay && result.is_ok() {
+            let lowered = frame
+                .window_handle()
+                .map_err(|error| error.to_string())
+                .and_then(|handle| fs_platform::set_capture_overlay_level(handle, false));
+            if let Err(error) = lowered {
+                let status = self.save.finish(Some(Err(error)));
+                self.set_status(status);
+                return;
+            }
+        }
+        let opened_dialog = result.is_ok();
+        let result = match result {
+            Err(error) => Some(Err(error)),
+            Ok(image) => rfd::FileDialog::new()
+                .set_parent(frame)
+                .set_title("Save screenshot as PNG")
+                .add_filter("PNG image", &["png"])
+                .set_file_name("screenshot.png")
+                .save_file()
+                .map(|path| fs_render::save_png(&image, &path).map(|()| path)),
+        };
+        let saved = matches!(result, Some(Ok(_)));
+        let status = self.save.finish(result);
+        self.set_status(status);
+        if overlay && saved {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if overlay && opened_dialog {
+            let restored = frame
+                .window_handle()
+                .map_err(|error| error.to_string())
+                .and_then(|handle| fs_platform::set_capture_overlay_level(handle, true));
+            if let Err(error) = restored {
+                self.set_status(format!("Could not restore capture overlay: {error}"));
+            }
         }
     }
 }
@@ -41,25 +229,41 @@ impl Preview {
 struct Canvas {
     rect: Rect,
     scale: f32,
+    ratio: Vec2,
 }
 
 impl Canvas {
+    #[cfg(test)]
     fn new(available: Rect) -> Self {
-        let scale = (available.width() / CANVAS_SIZE.x)
-            .min(available.height() / CANVAS_SIZE.y)
-            .max(0.01);
+        Self::fit(available, CANVAS_SIZE)
+    }
+
+    fn fit(available: Rect, size: Vec2) -> Self {
+        let scale = (available.width() / size.x)
+            .min(available.height() / size.y)
+            .max(f32::EPSILON);
         Self {
-            rect: Rect::from_center_size(available.center(), CANVAS_SIZE * scale),
+            rect: Rect::from_center_size(available.center(), size * scale),
             scale,
+            ratio: Vec2::splat(scale),
+        }
+    }
+
+    fn overlay(viewport: Rect, image_size: Vec2) -> Self {
+        let ratio = viewport.size() / image_size;
+        Self {
+            rect: viewport,
+            scale: ratio.x.min(ratio.y).max(f32::EPSILON),
+            ratio,
         }
     }
 
     fn screen(self, point: Pos2) -> Pos2 {
-        self.rect.min + point.to_vec2() * self.scale
+        self.rect.min + point.to_vec2() * self.ratio
     }
 
     fn local(self, point: Pos2) -> Pos2 {
-        ((point - self.rect.min) / self.scale).to_pos2()
+        ((point - self.rect.min) / self.ratio).to_pos2()
     }
 
     fn screen_rect(self, rect: Rect) -> Rect {
@@ -68,6 +272,128 @@ impl Canvas {
 }
 
 impl Preview {
+    fn start_text(&mut self, position: Pos2, editing: Option<usize>) {
+        let annotation = editing
+            .map(|index| self.history.document.annotations[index].clone())
+            .unwrap_or_else(|| Annotation {
+                tool: Tool::Text,
+                points: vec![position, position],
+                color: self.color,
+                thickness: self.text_size,
+                number: None,
+                text: Some(String::new()),
+            });
+        self.color = annotation.color;
+        self.text_size = annotation.thickness;
+        self.gesture = None;
+        self.text_draft = Some(TextDraft {
+            annotation,
+            editing,
+            focus: true,
+            rect: None,
+        });
+    }
+
+    fn commit_text(&mut self) -> bool {
+        let Some(mut draft) = self.text_draft.take() else {
+            return true;
+        };
+        draft.annotation.color = self.color;
+        draft.annotation.thickness = self.text_size;
+        if !draft.annotation.is_valid() {
+            return true;
+        }
+        if let Err(error) = fs_render::text_stamp(
+            draft.annotation.text.as_deref().unwrap_or_default(),
+            draft.annotation.color.to_srgba_unmultiplied(),
+            draft.annotation.thickness,
+        ) {
+            draft.focus = true;
+            self.text_draft = Some(draft);
+            self.set_status(format!("Could not commit text: {error}"));
+            return false;
+        }
+        let mut next = self.history.document.clone();
+        if let Some(index) = draft.editing {
+            next.annotations[index] = draft.annotation;
+        } else {
+            next.annotations.push(draft.annotation);
+        }
+        self.history.commit(next);
+        true
+    }
+
+    fn text_at(&self, position: Pos2) -> Option<usize> {
+        self.history
+            .document
+            .annotations
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, annotation)| {
+                if annotation.tool != Tool::Text {
+                    return None;
+                }
+                let start = *annotation.points.first()?;
+                let stamp = fs_render::text_stamp(
+                    annotation.text.as_deref().unwrap_or_default(),
+                    annotation.color.to_srgba_unmultiplied(),
+                    annotation.thickness,
+                )
+                .ok()?;
+                Rect::from_min_size(start, vec2(stamp.width as f32, stamp.height as f32))
+                    .expand(3.0)
+                    .contains(position)
+                    .then_some(index)
+            })
+    }
+
+    fn show_text_editor(&mut self, ctx: &egui::Context, canvas: Canvas) {
+        let Some(draft) = &mut self.text_draft else {
+            return;
+        };
+        draft.annotation.color = self.color;
+        draft.annotation.thickness = self.text_size;
+        let request_focus = draft.focus;
+        draft.focus &= ctx.input(|input| input.pointer.primary_down());
+        if request_focus {
+            ctx.memory_mut(|memory| memory.request_focus(text_edit_id()));
+        }
+        let surrender_focus_on = ctx.options(|options| options.input_options.surrender_focus_on);
+        if request_focus {
+            ctx.options_mut(|options| {
+                options.input_options.surrender_focus_on = egui::SurrenderFocusOn::Never
+            });
+        }
+        let result = egui::Area::new(egui::Id::unique("preview_inline_text"))
+            .order(Order::Foreground)
+            .fixed_pos(canvas.screen(draft.annotation.points[0]))
+            .movable(false)
+            .fade_in(false)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    let response = ui.add(
+                        egui::TextEdit::multiline(draft.annotation.text.get_or_insert_default())
+                            .id(text_edit_id())
+                            .font(FontId::monospace((self.text_size * canvas.scale).max(1.0)))
+                            .text_color(self.color)
+                            .desired_width(280.0)
+                            .desired_rows(2),
+                    );
+                    if request_focus {
+                        response.request_focus();
+                    }
+                    ui.small("Enter: newline · Ctrl/Cmd+Enter: finish · Esc: cancel");
+                });
+            });
+        if request_focus {
+            ctx.options_mut(|options| {
+                options.input_options.surrender_focus_on = surrender_focus_on
+            });
+        }
+        draft.rect = Some(result.response.rect);
+    }
+
     fn document(&self) -> &Document {
         self.gesture
             .as_ref()
@@ -75,6 +401,7 @@ impl Preview {
     }
 
     fn cancel_selection(&mut self) {
+        self.text_draft = None;
         self.gesture = None;
         self.settings_open = false;
         let mut next = self.history.document.clone();
@@ -84,22 +411,58 @@ impl Preview {
     }
 
     fn clear(&mut self) {
+        self.text_draft = None;
         self.gesture = None;
         let mut next = self.history.document.clone();
         next.annotations.clear();
         self.history.commit(next);
     }
 
+    fn escape(&mut self, ctx: &egui::Context, popup_open: bool) {
+        if popup_open {
+            egui::Popup::close_all(ctx);
+            return;
+        }
+        if self.text_draft.take().is_some() {
+            ctx.memory_mut(|memory| memory.surrender_focus(text_edit_id()));
+            return;
+        }
+        if self.gesture.take().is_some() {
+            return;
+        }
+        if self.settings_open {
+            self.settings_open = false;
+        } else if self.overlay_display.is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            self.cancel_selection();
+        }
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+            self.escape(ctx, egui::Popup::is_any_open(ctx));
+            return;
+        }
+        if self.text_draft.is_some() {
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::Enter)) {
+                self.commit_text();
+                ctx.memory_mut(|memory| memory.surrender_focus(text_edit_id()));
+            } else if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::S)) {
+                self.request_save();
+                ctx.memory_mut(|memory| memory.surrender_focus(text_edit_id()));
+            }
+            return;
+        }
         if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
             return;
         }
         ctx.input_mut(|input| {
-            if input.consume_key(egui::Modifiers::NONE, Key::Escape) {
-                if self.gesture.take().is_none() {
-                    self.cancel_selection();
-                }
-                return;
+            if input.consume_key(egui::Modifiers::COMMAND, Key::C) {
+                self.request_copy();
+            }
+            if input.consume_key(egui::Modifiers::COMMAND, Key::S) {
+                self.request_save();
             }
             if input.consume_key(
                 egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
@@ -122,16 +485,29 @@ impl Preview {
                 (Key::A, Tool::Arrow),
                 (Key::R, Tool::Rectangle),
                 (Key::C, Tool::Ellipse),
+                (Key::B, Tool::Blur),
+                (Key::N, Tool::Number),
+                (Key::T, Tool::Text),
             ] {
-                if input.consume_key(egui::Modifiers::NONE, key) {
+                if input.consume_key(egui::Modifiers::NONE, key)
+                    && (tool != Tool::Blur || self.image.is_some())
+                {
                     self.tool = tool;
                 }
             }
             if input.consume_key(egui::Modifiers::NONE, Key::OpenBracket) {
-                self.thickness = (self.thickness - 1.0).max(1.0);
+                if self.tool == Tool::Text {
+                    self.text_size = (self.text_size - 1.0).max(8.0);
+                } else {
+                    self.thickness = (self.thickness - 1.0).max(1.0);
+                }
             }
             if input.consume_key(egui::Modifiers::NONE, Key::CloseBracket) {
-                self.thickness = (self.thickness + 1.0).min(30.0);
+                if self.tool == Tool::Text {
+                    self.text_size = (self.text_size + 1.0).min(200.0);
+                } else {
+                    self.thickness = (self.thickness + 1.0).min(30.0);
+                }
             }
         });
     }
@@ -157,6 +533,9 @@ impl Preview {
                 Action::Undo => self.history.can_undo(),
                 Action::Redo => self.history.can_redo(),
                 Action::Clear => !self.history.document.annotations.is_empty(),
+                Action::Save => self.image.is_some() && self.save == SaveState::Idle,
+                Action::Copy => self.image.is_some() && !self.copy_requested,
+                Action::Tool(Tool::Blur) => self.image.is_some(),
                 _ => true,
             };
             let selected = match action {
@@ -179,13 +558,25 @@ impl Preview {
                 clicked = Some(action);
             }
         }
+        if clicked.is_some_and(|action| !matches!(action, Action::Settings | Action::Cancel)) {
+            if self.commit_text() {
+                ctx.memory_mut(|memory| memory.surrender_focus(text_edit_id()));
+            } else {
+                clicked = None;
+            }
+        }
         match clicked {
             Some(Action::Tool(tool)) => self.tool = tool,
             Some(Action::Undo) => self.history.undo(),
             Some(Action::Redo) => self.history.redo(),
             Some(Action::Clear) => self.clear(),
+            Some(Action::Cancel) if self.overlay_display.is_some() => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
             Some(Action::Cancel) => self.cancel_selection(),
             Some(Action::Settings) => self.settings_open = !self.settings_open,
+            Some(Action::Save) => self.request_save(),
+            Some(Action::Copy) => self.request_copy(),
             None => (),
         }
         if self.settings_open && self.document().selection.is_some() {
@@ -212,10 +603,19 @@ impl Preview {
                                 ui.label("Color");
                                 ui.color_edit_button_srgba(&mut self.color);
                             });
-                            ui.label("Thickness");
-                            ui.add(
-                                egui::Slider::new(&mut self.thickness, 1.0..=30.0).suffix(" px"),
-                            );
+                            if self.tool == Tool::Text || self.text_draft.is_some() {
+                                ui.label("Text size");
+                                ui.add(
+                                    egui::Slider::new(&mut self.text_size, 8.0..=200.0)
+                                        .suffix(" px"),
+                                );
+                            } else {
+                                ui.label("Thickness");
+                                ui.add(
+                                    egui::Slider::new(&mut self.thickness, 1.0..=30.0)
+                                        .suffix(" px"),
+                                );
+                            }
                         });
                 });
             regions.settings = Some(result.response.rect);
@@ -231,7 +631,20 @@ impl Preview {
     }
 
     fn begin(&mut self, position: Pos2, scale: f32) {
-        let position = canvas_bounds().clamp(position);
+        let position = self.bounds().clamp(position);
+        if self.text_draft.is_some() {
+            return;
+        }
+        if self.tool == Tool::Text
+            && self
+                .history
+                .document
+                .selection
+                .is_some_and(|rect| rect.contains(position))
+        {
+            self.start_text(position, None);
+            return;
+        }
         let mut document = self.history.document.clone();
         let kind = if let (Some(rect), Some(handle)) =
             (document.selection, self.handle_at(position, scale))
@@ -257,12 +670,20 @@ impl Preview {
                 },
                 color: self.color,
                 thickness: self.thickness,
+                number: if self.tool == Tool::Number {
+                    document.next_number()
+                } else {
+                    None
+                },
+                text: None,
             });
             GestureKind::Draw
         } else {
             return;
         };
         self.gesture = Some(Gesture {
+            bounds: self.bounds(),
+            revision: 0,
             start: position,
             kind,
             document,
@@ -290,13 +711,30 @@ impl Preview {
                     pressed: true,
                     ..
                 } => {
+                    if let Some(draft) = &self.text_draft {
+                        if !popup_open
+                            && !toolbar.contains(pos)
+                            && !draft.rect.is_some_and(|rect| rect.contains(pos))
+                        {
+                            self.commit_text();
+                            ctx.memory_mut(|memory| memory.surrender_focus(text_edit_id()));
+                        }
+                        continue;
+                    }
                     if self.gesture.is_none()
                         && !popup_open
                         && canvas.rect.contains(pos)
                         && !toolbar.contains(pos)
                         && ctx.layer_id_at(pos) == Some(ui.layer_id())
                     {
-                        self.begin(canvas.local(pos), canvas.scale);
+                        let local = canvas.local(pos);
+                        if self.tool == Tool::Text
+                            && let Some(index) = self.text_at(local)
+                        {
+                            self.start_text(local, Some(index));
+                        } else {
+                            self.begin(local, canvas.scale);
+                        }
                     }
                 }
                 Event::PointerMoved(pos) => {
@@ -310,6 +748,19 @@ impl Preview {
                     pressed: false,
                     ..
                 } => {
+                    if self.text_draft.is_none()
+                        && ctx.input(|input| {
+                            input.pointer.button_double_clicked(PointerButton::Primary)
+                        })
+                        && !toolbar.contains(pos)
+                        && !popup_open
+                        && ctx.layer_id_at(pos) == Some(ui.layer_id())
+                        && let Some(index) = self.text_at(canvas.local(pos))
+                    {
+                        self.gesture = None;
+                        self.start_text(canvas.local(pos), Some(index));
+                        continue;
+                    }
                     if let Some(mut gesture) = self.gesture.take() {
                         gesture.update(canvas.local(pos));
                         if let Some(document) = gesture.finish() {
@@ -351,10 +802,29 @@ impl Preview {
     }
 
     fn paint(&self, painter: &Painter, canvas: Canvas) {
-        paint_background(painter, canvas);
         let document = self.document();
-        for annotation in &document.annotations {
-            paint_annotation(painter, canvas, annotation);
+        if let Some(image) = &self.image {
+            for tile in image.tiles() {
+                painter.image(
+                    tile.texture.id(),
+                    canvas.screen_rect(tile.rect),
+                    tile.uv,
+                    Color32::WHITE,
+                );
+            }
+        } else {
+            paint_background(painter, canvas);
+        }
+        for (index, annotation) in document.annotations.iter().enumerate() {
+            if self.text_draft.as_ref().and_then(|draft| draft.editing) == Some(index) {
+                continue;
+            }
+            if !self
+                .effects
+                .paint(painter, index, canvas.rect.min, canvas.ratio)
+            {
+                paint_annotation(painter, canvas, annotation);
+            }
         }
         let dim = Color32::from_black_alpha(self.contrast_opacity);
         if let Some(selection) = document.selection {
@@ -381,63 +851,152 @@ impl Preview {
             for handle in Handle::ALL {
                 painter.circle_filled(canvas.screen(handle.position(selection)), 4.0, accent);
             }
-            let label = format!(
-                "{:.0} × {:.0}  at {:.0}, {:.0}",
-                selection.width(),
-                selection.height(),
-                selection.left(),
-                selection.top()
-            );
-            painter.text(
-                selected.min + vec2(8.0, 8.0),
-                Align2::LEFT_TOP,
-                label,
-                FontId::monospace(13.0),
-                Color32::WHITE,
-            );
+            if self.overlay_display.is_none() {
+                let label = format!(
+                    "{:.0} × {:.0}  at {:.0}, {:.0}",
+                    selection.width(),
+                    selection.height(),
+                    selection.left(),
+                    selection.top()
+                );
+                painter.text(
+                    selected.min + vec2(8.0, 8.0),
+                    Align2::LEFT_TOP,
+                    label,
+                    FontId::monospace(13.0),
+                    Color32::WHITE,
+                );
+            }
         } else {
             painter.rect_filled(canvas.rect, 0.0, dim);
-            painter.text(
-                canvas.rect.center(),
-                Align2::CENTER_CENTER,
-                "Drag to select a region of this synthetic canvas",
-                FontId::proportional(21.0),
-                Color32::WHITE,
-            );
+            if self.overlay_display.is_none() {
+                painter.text(
+                    canvas.rect.center(),
+                    Align2::CENTER_CENTER,
+                    if self.image.is_some() {
+                        "Drag to select an image region"
+                    } else {
+                        "Drag to select a region of this synthetic canvas"
+                    },
+                    FontId::proportional(21.0),
+                    Color32::WHITE,
+                );
+            }
         }
     }
 }
 
 impl eframe::App for Preview {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.show(ui);
+        self.copy_requested(ui.ctx());
+        if self.save == SaveState::Requested {
+            self.save_requested(ui.ctx(), frame);
+            ui.ctx().request_repaint();
+        }
     }
 }
 
 impl Preview {
     fn show(&mut self, ui: &mut egui::Ui) {
         self.shortcuts(ui.ctx());
+        if self.overlay_display.is_some() {
+            let canvas = Canvas::overlay(ui.ctx().viewport_rect(), self.size());
+            self.show_canvas(ui, canvas);
+            self.show_status(ui.ctx());
+            return;
+        }
         egui::Frame::central_panel(ui.style()).show(ui, |ui| {
-            ui.heading("Synthetic editor preview");
-            ui.label(
-                "Generated artwork only · No screenshot capture, export, or clipboard integration",
-            );
+            if self.image.is_some() {
+                ui.heading("Image editor");
+                ui.label("Select a region, annotate, then save as PNG · Ctrl/Cmd+S");
+            } else {
+                ui.heading("Synthetic editor preview");
+                ui.label("Generated artwork only · PNG Save is disabled");
+            }
+            if let Some(error) = self.image.as_ref().and_then(ImageEditor::error) {
+                ui.colored_label(Color32::LIGHT_RED, format!("Could not render image: {error}"));
+            }
+            if let Some(status) = &self.status {
+                ui.label(status);
+            }
             ui.checkbox(&mut self.show_help, "Show shortcut help");
             if self.show_help {
-                ui.label("V: select / move · P/D/A/R/C: draw · Drag handles to resize · [ / ]: thickness");
+                ui.label("V: select / move · P/D/A/R/C: draw · B: blur · N: number · T: text · [ / ]: size");
+                ui.label("Text: Enter for newline · Ctrl/Cmd+Enter to finish · Esc to cancel · double-click to edit");
                 ui.label("Ctrl/Cmd+Z: undo · Ctrl/Cmd+Shift+Z: redo · Esc: cancel gesture, then selection");
             }
             ui.separator();
             let available = ui.available_rect_before_wrap();
-            let canvas = Canvas::new(available.shrink(4.0));
+            let canvas = Canvas::fit(available.shrink(4.0), self.size());
             ui.allocate_rect(available, Sense::hover());
-            let popup_was_open = egui::Popup::is_any_open(ui.ctx());
-            let toolbar = self.toolbar(ui.ctx(), canvas);
-            let popup_open = popup_was_open || egui::Popup::is_any_open(ui.ctx());
-            self.pointer_input(ui, canvas, &toolbar, popup_open);
-            self.paint(&ui.painter().with_clip_rect(canvas.rect), canvas);
+            self.show_canvas(ui, canvas);
         });
     }
+
+    fn show_canvas(&mut self, ui: &mut egui::Ui, canvas: Canvas) {
+        let popup_was_open = egui::Popup::is_any_open(ui.ctx());
+        let toolbar = self.toolbar(ui.ctx(), canvas);
+        let had_draft = self.text_draft.is_some();
+        self.show_text_editor(ui.ctx(), canvas);
+        let popup_open = popup_was_open || egui::Popup::is_any_open(ui.ctx());
+        self.pointer_input(ui, canvas, &toolbar, popup_open);
+        if !had_draft && self.text_draft.is_some() {
+            self.show_text_editor(ui.ctx(), canvas);
+        }
+        self.refresh_image(ui.ctx());
+        self.effects.refresh(
+            ui.ctx(),
+            self.image.as_ref().map(ImageEditor::base),
+            &self.history.document.annotations,
+        );
+        if let Some(error) = self.effects.error().map(str::to_owned)
+            && self.status.as_deref() != Some(&error)
+        {
+            self.set_status(error);
+        }
+        self.paint(&ui.painter().with_clip_rect(canvas.rect), canvas);
+    }
+
+    fn show_status(&mut self, ctx: &egui::Context) {
+        let error = self
+            .image
+            .as_ref()
+            .and_then(ImageEditor::error)
+            .map(str::to_owned);
+        if self.reported_image_error != error {
+            if let Some(error) = &error {
+                self.set_status(format!("Could not render image: {error}"));
+            }
+            self.reported_image_error = error;
+        }
+        let lifetime = Duration::from_secs(5);
+        if self
+            .status_started
+            .is_some_and(|start| start.elapsed() >= lifetime)
+        {
+            self.status = None;
+            self.status_started = None;
+        }
+        if let Some(status) = &self.status {
+            egui::Area::new(egui::Id::unique("capture_status"))
+                .order(Order::Foreground)
+                .anchor(Align2::CENTER_TOP, vec2(0.0, 16.0))
+                .interactable(false)
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.label(status);
+                    });
+                });
+            if let Some(start) = self.status_started {
+                ctx.request_repaint_after(lifetime.saturating_sub(start.elapsed()));
+            }
+        }
+    }
+}
+
+fn text_edit_id() -> egui::Id {
+    egui::Id::unique("preview_text_edit")
 }
 
 fn color32(color: fs_config::Color) -> Color32 {
@@ -573,6 +1132,34 @@ fn paint_annotation(painter: &Painter, canvas: Canvas, annotation: &Annotation) 
                 .collect();
             painter.add(Shape::closed_line(vertices, stroke));
         }
+        Tool::Blur => {
+            painter.rect_stroke(
+                rect,
+                0.0,
+                Stroke::new(1.5, Color32::WHITE),
+                StrokeKind::Inside,
+            );
+        }
+        Tool::Number => {
+            let radius = (12.0 + annotation.thickness) * canvas.scale;
+            painter.circle_filled(start, radius, annotation.color);
+            painter.text(
+                start,
+                Align2::CENTER_CENTER,
+                annotation.number.unwrap_or(1).to_string(),
+                FontId::monospace(radius),
+                contrast_text(annotation.color),
+            );
+        }
+        Tool::Text => {
+            painter.text(
+                start,
+                Align2::LEFT_TOP,
+                annotation.text.as_deref().unwrap_or_default(),
+                FontId::monospace(annotation.thickness * canvas.scale),
+                annotation.color,
+            );
+        }
         Tool::Select => (),
     }
 }
@@ -580,6 +1167,639 @@ fn paint_annotation(painter: &Painter, canvas: Canvas, annotation: &Annotation) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::canvas_bounds;
+
+    fn key(key: Key, modifiers: egui::Modifiers) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    fn text_frame(
+        editor: &mut Preview,
+        ctx: &egui::Context,
+        events: Vec<Event>,
+    ) -> egui::FullOutput {
+        egui_extras::install_image_loaders(ctx);
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(canvas_bounds()),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                editor.shortcuts(ctx);
+                editor.show_canvas(ui, Canvas::overlay(canvas_bounds(), editor.size()));
+            },
+        )
+    }
+
+    fn text_editor() -> Preview {
+        let mut editor = Preview::new(fs_config::EditorConfig::default());
+        editor.history.document.selection = Some(editor.bounds());
+        editor.tool = Tool::Text;
+        editor
+    }
+
+    #[test]
+    fn text_click_focuses_immediately_and_multiline_commit_is_one_undo_step() {
+        let ctx = egui::Context::default();
+        let mut editor = text_editor();
+        text_frame(&mut editor, &ctx, vec![]).textures_delta.clear();
+        let position = pos2(200.0, 200.0);
+        text_frame(
+            &mut editor,
+            &ctx,
+            vec![Event::PointerMoved(position), button(position, true)],
+        )
+        .textures_delta
+        .clear();
+        assert!(ctx.memory(|memory| memory.has_focus(text_edit_id())));
+        assert!(editor.gesture.is_none());
+        text_frame(
+            &mut editor,
+            &ctx,
+            vec![button(position, false), Event::Text("First".into())],
+        )
+        .textures_delta
+        .clear();
+        text_frame(
+            &mut editor,
+            &ctx,
+            vec![
+                key(Key::Enter, egui::Modifiers::NONE),
+                Event::Text("Second".into()),
+            ],
+        )
+        .textures_delta
+        .clear();
+        assert_eq!(
+            editor
+                .text_draft
+                .as_ref()
+                .unwrap()
+                .annotation
+                .text
+                .as_deref(),
+            Some("First\nSecond")
+        );
+        assert!(!editor.history.can_undo());
+        text_frame(
+            &mut editor,
+            &ctx,
+            vec![key(Key::Enter, egui::Modifiers::COMMAND)],
+        )
+        .textures_delta
+        .clear();
+        assert!(editor.text_draft.is_none());
+        assert_eq!(
+            editor.history.document.annotations[0].text.as_deref(),
+            Some("First\nSecond")
+        );
+        assert_eq!(
+            editor.history.document.annotations[0].points,
+            vec![position; 2]
+        );
+        let committed = editor.history.document.clone();
+        editor.history.undo();
+        assert!(editor.history.document.annotations.is_empty());
+        assert!(!editor.history.can_undo());
+        editor.history.redo();
+        assert_eq!(editor.history.document, committed);
+    }
+
+    #[test]
+    fn text_escape_and_blank_commit_preserve_selection_and_history() {
+        let ctx = egui::Context::default();
+        let mut editor = text_editor();
+        editor.overlay_display = Some(1);
+        editor.start_text(pos2(200.0, 200.0), None);
+        editor.text_draft.as_mut().unwrap().annotation.text = Some("Discard me".into());
+        assert!(!escape_frame(&mut editor, &ctx, false));
+        assert!(editor.text_draft.is_none());
+        assert_eq!(editor.history.document.selection, Some(editor.bounds()));
+        assert!(!editor.history.can_undo());
+        for text in ["", "  \n \t"] {
+            editor.start_text(pos2(200.0, 200.0), None);
+            editor.text_draft.as_mut().unwrap().annotation.text = Some(text.into());
+            editor.commit_text();
+            assert!(!editor.history.can_undo());
+        }
+    }
+
+    #[test]
+    fn text_shortcuts_stay_in_editor_and_outside_click_commits_without_drawing() {
+        let ctx = egui::Context::default();
+        let mut editor = text_editor();
+        editor.start_text(pos2(200.0, 200.0), None);
+        text_frame(&mut editor, &ctx, vec![]).textures_delta.clear();
+        text_frame(
+            &mut editor,
+            &ctx,
+            vec![
+                Event::Text("TBN".into()),
+                key(Key::T, egui::Modifiers::NONE),
+                key(Key::B, egui::Modifiers::NONE),
+                key(Key::N, egui::Modifiers::NONE),
+            ],
+        )
+        .textures_delta
+        .clear();
+        assert_eq!(editor.tool, Tool::Text);
+        assert!(!editor.copy_requested);
+        text_frame(
+            &mut editor,
+            &ctx,
+            vec![key(Key::A, egui::Modifiers::COMMAND)],
+        )
+        .textures_delta
+        .clear();
+        let mut copied = text_frame(&mut editor, &ctx, vec![Event::Copy]);
+        assert!(copied.platform_output.commands.iter().any(
+            |command| matches!(command, egui::OutputCommand::CopyText(text) if text == "TBN")
+        ));
+        copied.textures_delta.clear();
+        assert!(!editor.copy_requested);
+        assert!(editor.text_draft.is_some());
+        let outside = pos2(700.0, 400.0);
+        text_frame(
+            &mut editor,
+            &ctx,
+            vec![Event::PointerMoved(outside), button(outside, true)],
+        )
+        .textures_delta
+        .clear();
+        assert!(editor.text_draft.is_none());
+        assert!(editor.gesture.is_none());
+        assert_eq!(editor.history.document.annotations.len(), 1);
+        text_frame(&mut editor, &ctx, vec![button(outside, false)])
+            .textures_delta
+            .clear();
+        assert!(editor.text_draft.is_none());
+    }
+
+    #[test]
+    fn text_actions_flush_draft_and_style_before_export_without_dialog_or_clipboard() {
+        for save in [false, true] {
+            let ctx = egui::Context::default();
+            let mut editor = overlay_editor();
+            editor.history.document.selection = Some(editor.bounds());
+            editor.start_text(pos2(2.0, 2.0), None);
+            editor.text_draft.as_mut().unwrap().annotation.text = Some("Hi".into());
+            editor.color = Color32::RED;
+            editor.text_size = 12.0;
+            if save {
+                editor.request_save();
+            } else {
+                editor.request_copy();
+            }
+            assert!(editor.text_draft.is_none());
+            assert_eq!(editor.save == SaveState::Requested, save);
+            assert_eq!(editor.copy_requested, !save);
+            assert_eq!(editor.history.document.annotations[0].color, Color32::RED);
+            assert_eq!(editor.history.document.annotations[0].thickness, 12.0);
+            editor.refresh_image(&ctx);
+            let exported = editor
+                .image
+                .as_ref()
+                .unwrap()
+                .export(editor.bounds())
+                .unwrap();
+            assert_ne!(exported.rgba, [30, 60, 90, 255].repeat(40 * 24));
+        }
+    }
+
+    #[test]
+    fn text_reedit_replaces_one_annotation_and_cancel_keeps_original() {
+        let ctx = egui::Context::default();
+        let mut editor = text_editor();
+        editor.start_text(pos2(200.0, 200.0), None);
+        editor.text_draft.as_mut().unwrap().annotation.text = Some("Original".into());
+        editor.commit_text();
+        let original = editor.history.document.clone();
+        editor.start_text(pos2(205.0, 205.0), Some(0));
+        editor.text_draft.as_mut().unwrap().annotation.text = Some("Cancelled".into());
+        editor.escape(&ctx, false);
+        assert_eq!(editor.history.document, original);
+        editor.start_text(pos2(205.0, 205.0), Some(0));
+        editor.text_draft.as_mut().unwrap().annotation.text = Some("Revised\ntext".into());
+        editor.text_size = 30.0;
+        editor.commit_text();
+        assert_eq!(editor.history.document.annotations.len(), 1);
+        assert_eq!(
+            editor.history.document.annotations[0].points,
+            vec![pos2(200.0, 200.0); 2]
+        );
+        assert_eq!(
+            editor.history.document.annotations[0].text.as_deref(),
+            Some("Revised\ntext")
+        );
+        editor.history.undo();
+        assert_eq!(editor.history.document, original);
+    }
+
+    #[test]
+    fn text_double_click_reopens_committed_stamp_without_history_change() {
+        let ctx = egui::Context::default();
+        let mut editor = text_editor();
+        editor.start_text(pos2(200.0, 200.0), None);
+        editor.text_draft.as_mut().unwrap().annotation.text = Some("Double click".into());
+        editor.commit_text();
+        editor.tool = Tool::Select;
+        let original = editor.history.document.clone();
+        text_frame(&mut editor, &ctx, vec![]).textures_delta.clear();
+        let position = pos2(205.0, 205.0);
+        for _ in 0..2 {
+            text_frame(
+                &mut editor,
+                &ctx,
+                vec![Event::PointerMoved(position), button(position, true)],
+            )
+            .textures_delta
+            .clear();
+            text_frame(&mut editor, &ctx, vec![button(position, false)])
+                .textures_delta
+                .clear();
+        }
+        assert_eq!(editor.text_draft.as_ref().unwrap().editing, Some(0));
+        assert!(editor.gesture.is_none());
+        assert_eq!(editor.history.document, original);
+        assert!(ctx.memory(|memory| memory.has_focus(text_edit_id())));
+    }
+
+    #[test]
+    fn text_validation_keeps_oversized_draft_and_blocks_screenshot_actions() {
+        let mut editor = overlay_editor();
+        editor.history.document.selection = Some(editor.bounds());
+        editor.start_text(pos2(2.0, 2.0), None);
+        editor.text_draft.as_mut().unwrap().annotation.text = Some("a".repeat(16 * 1024 + 1));
+        editor.request_copy();
+        assert!(!editor.copy_requested);
+        editor.request_save();
+        assert_eq!(editor.save, SaveState::Idle);
+        assert!(editor.text_draft.is_some());
+        assert!(!editor.history.can_undo());
+        assert!(
+            editor
+                .status
+                .as_deref()
+                .unwrap()
+                .starts_with("Could not commit text:")
+        );
+    }
+
+    #[test]
+    fn text_draft_uses_separate_config_size_and_typing_keeps_screenshot_texture() {
+        let config = fs_config::EditorConfig {
+            draw_font_size: 22,
+            draw_thickness: 3,
+            ..Default::default()
+        };
+        let mut editor = Preview::with_image(
+            fs_render::Image {
+                width: 1000,
+                height: 620,
+                rgba: [30, 60, 90, 255].repeat(1000 * 620),
+            },
+            config,
+        );
+        editor.history.document.selection = Some(editor.bounds());
+        assert_eq!(editor.text_size, 30.0);
+        assert_eq!(editor.thickness, 3.0);
+        let ctx = egui::Context::default();
+        text_frame(&mut editor, &ctx, vec![]).textures_delta.clear();
+        let texture = editor.image.as_ref().unwrap().tiles()[0].texture.id();
+        editor.start_text(pos2(200.0, 200.0), None);
+        text_frame(&mut editor, &ctx, vec![]).textures_delta.clear();
+        let mut output = text_frame(
+            &mut editor,
+            &ctx,
+            vec![Event::Text("Typing\nwithout reraster".into())],
+        );
+        assert!(
+            !output
+                .textures_delta
+                .set
+                .iter()
+                .any(|(id, _)| *id == texture)
+        );
+        output.textures_delta.clear();
+        assert!(!editor.history.can_undo());
+        let inside = editor.text_draft.as_ref().unwrap().rect.unwrap().center();
+        text_frame(
+            &mut editor,
+            &ctx,
+            vec![Event::PointerMoved(inside), button(inside, true)],
+        )
+        .textures_delta
+        .clear();
+        assert!(editor.text_draft.is_some());
+        assert!(editor.gesture.is_none());
+    }
+
+    #[test]
+    fn overlay_canvas_maps_entire_retina_image_without_insets_or_letterboxing() {
+        let size = vec2(3840.0, 2160.0);
+        for origin in [Pos2::ZERO, pos2(-1920.0, -180.0)] {
+            let viewport = Rect::from_min_size(origin, size / 2.0);
+            let canvas = Canvas::overlay(viewport, size);
+            assert_eq!(canvas.rect, viewport);
+            assert_eq!(canvas.scale, 0.5);
+            assert_eq!(
+                canvas.screen_rect(Rect::from_min_size(Pos2::ZERO, size)),
+                viewport
+            );
+            assert_eq!(canvas.local(viewport.min), Pos2::ZERO);
+            assert_eq!(canvas.local(viewport.max), size.to_pos2());
+            let selection = Rect::from_min_max(
+                canvas.local(origin + vec2(10.0, 15.0)),
+                canvas.local(origin + vec2(100.0, 120.0)),
+            );
+            assert_eq!(
+                crate::image_editor::pixel_crop(selection, 3840, 2160),
+                Ok([20, 30, 180, 210])
+            );
+        }
+        let viewport = Rect::from_min_size(Pos2::ZERO, vec2(1919.5, 1080.0));
+        let canvas = Canvas::overlay(viewport, size);
+        assert_eq!(canvas.screen(size.to_pos2()), viewport.max);
+        assert_eq!(canvas.local(viewport.max), size.to_pos2());
+    }
+
+    fn overlay_editor() -> Preview {
+        Preview::capture_overlay(
+            fs_render::Image {
+                width: 40,
+                height: 24,
+                rgba: [30, 60, 90, 255].repeat(40 * 24),
+            },
+            fs_config::EditorConfig::default(),
+            1,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn image_gestures_paint_immediately_without_screenshot_uploads() {
+        let ctx = egui::Context::default();
+        let mut editor = overlay_editor();
+        let input = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 240.0))),
+            ..Default::default()
+        };
+        let mut initial = ctx.run_ui(input(), |ui| editor.show(ui));
+        initial.textures_delta.clear();
+        let texture_ids: Vec<_> = editor
+            .image
+            .as_ref()
+            .unwrap()
+            .tiles()
+            .iter()
+            .map(|tile| tile.texture.id())
+            .collect();
+        editor.begin(pos2(2.0, 2.0), 10.0);
+        editor.gesture.as_mut().unwrap().update(pos2(38.0, 22.0));
+        let mut selection_frame = ctx.run_ui(input(), |ui| {
+            editor.refresh_image(ui.ctx());
+            editor.paint(
+                ui.painter(),
+                Canvas::overlay(ui.ctx().viewport_rect(), editor.size()),
+            );
+        });
+        assert!(selection_frame.textures_delta.set.is_empty());
+        selection_frame.textures_delta.clear();
+        editor
+            .history
+            .commit(editor.gesture.take().unwrap().finish().unwrap());
+        editor.tool = Tool::Line;
+        editor.color = Color32::RED;
+        editor.begin(pos2(10.0, 10.0), 10.0);
+        editor.gesture.as_mut().unwrap().update(pos2(30.0, 10.0));
+        let mut drawing_frame = ctx.run_ui(input(), |ui| {
+            editor.refresh_image(ui.ctx());
+            editor.paint(
+                ui.painter(),
+                Canvas::overlay(ui.ctx().viewport_rect(), editor.size()),
+            );
+        });
+        assert!(drawing_frame.textures_delta.set.is_empty());
+        assert!(drawing_frame.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            Shape::LineSegment { points, stroke }
+                if stroke.color == Color32::RED && points[1].distance(pos2(300.0, 100.0)) < 0.01
+        )));
+        drawing_frame.textures_delta.clear();
+        assert_eq!(
+            texture_ids,
+            editor
+                .image
+                .as_ref()
+                .unwrap()
+                .tiles()
+                .iter()
+                .map(|tile| tile.texture.id())
+                .collect::<Vec<_>>()
+        );
+        assert!(editor.history.document.annotations.is_empty());
+        editor
+            .history
+            .commit(editor.gesture.take().unwrap().finish().unwrap());
+        editor.refresh_image(&ctx);
+        let image = editor
+            .image
+            .as_ref()
+            .unwrap()
+            .export(Rect::from_min_max(pos2(2.0, 2.0), pos2(38.0, 22.0)))
+            .unwrap();
+        assert!(image.rgba.as_chunks::<4>().0.contains(&[255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn retina_capture_defers_upload_until_first_frame_receives_backend_limits() {
+        let ctx = egui::Context::default();
+        assert_eq!(ctx.input(|input| input.max_texture_side), 2048);
+        let mut editor = Preview::capture_overlay(
+            fs_render::Image {
+                width: 3600,
+                height: 2338,
+                rgba: [30, 60, 90, 255].repeat(3600 * 2338),
+            },
+            fs_config::EditorConfig::default(),
+            1,
+        )
+        .unwrap();
+        assert!(editor.image.as_ref().unwrap().tiles().is_empty());
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                max_texture_side: Some(4096),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1800.0, 1169.0))),
+                ..Default::default()
+            },
+            |ui| editor.show(ui),
+        );
+        let tiles = editor.image.as_ref().unwrap().tiles();
+        assert_eq!(tiles.len(), 1);
+        assert_eq!(tiles[0].texture.resolution(), [3600, 2338]);
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn overlay_first_frame_has_preloaded_full_viewport_image_and_no_text() {
+        let ctx = egui::Context::default();
+        let mut editor = overlay_editor();
+        assert!(editor.image.as_ref().unwrap().tiles().is_empty());
+        let viewport = Rect::from_min_size(Pos2::ZERO, vec2(20.0, 12.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(viewport),
+                ..Default::default()
+            },
+            |ui| editor.show(ui),
+        );
+        let texture = editor.image.as_ref().unwrap().tiles()[0].texture.id();
+        fn inspect(
+            shape: &Shape,
+            texture: egui::TextureId,
+            viewport: Rect,
+            image_found: &mut bool,
+        ) {
+            match shape {
+                Shape::Text(_) => panic!("overlay unexpectedly painted text"),
+                Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        inspect(shape, texture, viewport, image_found);
+                    }
+                }
+                Shape::Mesh(mesh) if mesh.texture_id == texture => {
+                    assert_eq!(mesh.calc_bounds(), viewport);
+                    *image_found = true;
+                }
+                _ => (),
+            }
+        }
+        let mut image_found = false;
+        for shape in &output.shapes {
+            inspect(&shape.shape, texture, viewport, &mut image_found);
+        }
+        assert!(image_found);
+        assert!(
+            output
+                .textures_delta
+                .set
+                .iter()
+                .any(|(id, _)| *id == texture)
+        );
+        output.textures_delta.clear();
+        assert!(editor.history.document.selection.is_none());
+    }
+
+    fn escape_frame(editor: &mut Preview, ctx: &egui::Context, popup: bool) -> bool {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| editor.escape(ctx, popup));
+        output.textures_delta.clear();
+        output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .any(|command| matches!(command, egui::ViewportCommand::Close))
+    }
+
+    #[test]
+    fn escape_dismisses_popup_gesture_settings_then_closes_overlay_with_selection() {
+        let ctx = egui::Context::default();
+        let mut editor = overlay_editor();
+        editor.history.document.selection = Some(editor.bounds());
+        editor.settings_open = true;
+        editor.begin(pos2(15.0, 12.0), 0.5);
+        assert!(!escape_frame(&mut editor, &ctx, true));
+        assert!(editor.gesture.is_some());
+        assert!(!escape_frame(&mut editor, &ctx, false));
+        assert!(editor.gesture.is_none());
+        assert!(editor.settings_open);
+        assert!(!escape_frame(&mut editor, &ctx, false));
+        assert!(!editor.settings_open);
+        assert!(escape_frame(&mut editor, &ctx, false));
+        assert_eq!(editor.history.document.selection, Some(editor.bounds()));
+        editor.history.document.selection = None;
+        assert!(escape_frame(&mut editor, &ctx, false));
+    }
+
+    #[test]
+    fn escape_in_preview_still_cancels_selection_without_closing_window() {
+        let ctx = egui::Context::default();
+        let mut editor = Preview::new(fs_config::EditorConfig::default());
+        editor.history.document.selection = Some(editor.bounds());
+        assert!(!escape_frame(&mut editor, &ctx, false));
+        assert!(editor.history.document.selection.is_none());
+        assert!(!escape_frame(&mut editor, &ctx, false));
+    }
+
+    #[test]
+    fn overlay_cancel_button_closes_without_discarding_selection() {
+        let ctx = egui::Context::default();
+        let mut editor = overlay_editor();
+        editor.history.document.selection = Some(editor.bounds());
+        let canvas = Canvas::overlay(
+            Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 620.0)),
+            editor.size(),
+        );
+        frame(&mut editor, &ctx, canvas, vec![], false);
+        let regions = frame(&mut editor, &ctx, canvas, vec![], false);
+        let index = Action::ALL
+            .iter()
+            .position(|action| *action == Action::Cancel)
+            .unwrap();
+        let position = regions.buttons[index].center();
+        frame(
+            &mut editor,
+            &ctx,
+            canvas,
+            vec![Event::PointerMoved(position), button(position, true)],
+            false,
+        );
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0))),
+                events: vec![button(position, false)],
+                ..Default::default()
+            },
+            |_| {
+                editor.toolbar(&ctx, canvas);
+            },
+        );
+        output.textures_delta.clear();
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|command| matches!(command, egui::ViewportCommand::Close))
+        );
+        assert_eq!(editor.history.document.selection, Some(editor.bounds()));
+    }
+
+    #[test]
+    fn overlay_status_expires_without_changing_canvas_bounds() {
+        let ctx = egui::Context::default();
+        let mut editor = overlay_editor();
+        editor.set_status("Save cancelled".into());
+        editor.status_started = Some(Instant::now() - Duration::from_secs(6));
+        let viewport = Rect::from_min_size(Pos2::ZERO, vec2(20.0, 12.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(viewport),
+                ..Default::default()
+            },
+            |ui| {
+                editor.show(ui);
+                assert_eq!(ui.ctx().viewport_rect(), viewport);
+            },
+        );
+        output.textures_delta.clear();
+        assert!(editor.status.is_none());
+        assert!(editor.status_started.is_none());
+    }
 
     fn frame(
         preview: &mut Preview,
@@ -613,6 +1833,91 @@ mod tests {
             button: PointerButton::Primary,
             pressed,
             modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn image_canvas_selection_move_resize_and_crop_use_real_pixel_dimensions() {
+        for size in [vec2(240.0, 180.0), vec2(3840.0, 2160.0)] {
+            let mut editor = Preview::with_image(
+                fs_render::Image {
+                    width: size.x as u32,
+                    height: size.y as u32,
+                    rgba: Vec::new(),
+                },
+                fs_config::EditorConfig::default(),
+            );
+            let canvas = Canvas::fit(
+                Rect::from_min_size(pos2(40.0, 100.0), vec2(960.0, 600.0)),
+                size,
+            );
+            let start = pos2(20.0, 30.0);
+            editor.begin(canvas.local(canvas.screen(start)), canvas.scale);
+            let mut gesture = editor.gesture.take().unwrap();
+            gesture.update(canvas.local(canvas.screen((size * 2.0).to_pos2())));
+            editor.history.commit(gesture.finish().unwrap());
+            let selection = editor.history.document.selection.unwrap();
+            assert!(selection.min.distance(start) < 0.001);
+            assert_eq!(selection.max, size.to_pos2());
+            let crop =
+                crate::image_editor::pixel_crop(selection, size.x as u32, size.y as u32).unwrap();
+            assert_eq!(crop, [20, 30, size.x as u32 - 20, size.y as u32 - 30]);
+            let original_size = selection.size();
+            editor.begin(selection.center(), canvas.scale);
+            let mut gesture = editor.gesture.take().unwrap();
+            assert!(matches!(gesture.kind, GestureKind::Move(_)));
+            gesture.update(pos2(-100.0, -100.0));
+            editor.history.commit(gesture.finish().unwrap());
+            let moved = editor.history.document.selection.unwrap();
+            assert_eq!(moved.min, Pos2::ZERO);
+            assert_eq!(moved.size(), original_size);
+            editor.begin(moved.max, canvas.scale);
+            let mut gesture = editor.gesture.take().unwrap();
+            assert!(matches!(gesture.kind, GestureKind::Resize(_, _)));
+            gesture.update((size * 2.0).to_pos2());
+            editor.history.commit(gesture.finish().unwrap());
+            assert_eq!(editor.history.document.selection, Some(editor.bounds()));
+        }
+    }
+
+    #[test]
+    fn save_shortcut_only_queues_image_editor_save_without_opening_dialog() {
+        for image_backed in [false, true] {
+            let mut editor = Preview::new(fs_config::EditorConfig::default());
+            if image_backed {
+                editor.image = Some(ImageEditor::new(fs_render::Image {
+                    width: 20,
+                    height: 20,
+                    rgba: vec![255; 20 * 20 * 4],
+                }));
+            }
+            editor.history.document.selection = Some(editor.bounds());
+            let before = editor.history.document.clone();
+            let ctx = egui::Context::default();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![Event::Key {
+                        key: Key::S,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::COMMAND,
+                    }],
+                    ..Default::default()
+                },
+                |_| editor.shortcuts(&ctx),
+            );
+            output.textures_delta.clear();
+            assert_eq!(
+                editor.save,
+                if image_backed {
+                    SaveState::Requested
+                } else {
+                    SaveState::Idle
+                }
+            );
+            assert_eq!(editor.history.document, before);
+            assert!(!editor.history.can_undo());
         }
     }
 
@@ -718,6 +2023,77 @@ mod tests {
     }
 
     #[test]
+    fn copy_shortcut_queues_only_for_a_captured_selection() {
+        for captured in [false, true] {
+            let ctx = egui::Context::default();
+            let mut editor = if captured {
+                overlay_editor()
+            } else {
+                Preview::new(fs_config::EditorConfig::default())
+            };
+            editor.history.document.selection =
+                Some(Rect::from_min_size(pos2(2.0, 2.0), vec2(20.0, 15.0)));
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![Event::Key {
+                        key: Key::C,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::COMMAND,
+                    }],
+                    ..Default::default()
+                },
+                |_| editor.shortcuts(&ctx),
+            );
+            output.textures_delta.clear();
+            assert_eq!(editor.copy_requested, captured);
+            assert_eq!(editor.tool, Tool::Select);
+        }
+    }
+
+    #[test]
+    fn move_uses_latest_pointer_without_accumulating_delta_or_frame_delay() {
+        let ctx = egui::Context::default();
+        let mut preview = Preview::new(fs_config::EditorConfig::default());
+        let canvas = Canvas::new(Rect::from_min_size(Pos2::ZERO, CANVAS_SIZE));
+        let selection = Rect::from_min_size(pos2(100.0, 100.0), vec2(300.0, 200.0));
+        preview.history.document.selection = Some(selection);
+        preview.begin(selection.center(), canvas.scale);
+        let start = canvas.screen(selection.center());
+        let end = start + vec2(103.0, 57.0);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![
+                    button(start, true),
+                    Event::PointerMoved(start + vec2(15.0, 20.0)),
+                    Event::PointerMoved(end),
+                ],
+                ..Default::default()
+            },
+            |ui| preview.pointer_input(ui, canvas, &ToolbarRegions::default(), false),
+        );
+        assert_eq!(
+            preview.document().selection,
+            Some(selection.translate(vec2(103.0, 57.0)))
+        );
+        output.textures_delta.clear();
+        let mut released = ctx.run_ui(
+            egui::RawInput {
+                events: vec![button(end, false)],
+                ..Default::default()
+            },
+            |ui| preview.pointer_input(ui, canvas, &ToolbarRegions::default(), false),
+        );
+        released.textures_delta.clear();
+        assert!(preview.gesture.is_none());
+        assert_eq!(
+            preview.history.document.selection,
+            Some(selection.translate(vec2(103.0, 57.0)))
+        );
+    }
+
+    #[test]
     fn gear_toggles_compact_settings_and_panel_does_not_start_a_gesture() {
         let ctx = egui::Context::default();
         let mut preview = Preview::new(fs_config::EditorConfig::default());
@@ -750,7 +2126,9 @@ mod tests {
         frame(&mut preview, &ctx, canvas, vec![], false);
         let regions = frame(&mut preview, &ctx, canvas, vec![], false);
         for (index, action) in Action::ALL.iter().enumerate() {
-            if let Action::Tool(tool) = action {
+            if let Action::Tool(tool) = action
+                && *tool != Tool::Blur
+            {
                 click(&mut preview, &ctx, canvas, regions.buttons[index].center());
                 assert_eq!(preview.tool, *tool);
             }

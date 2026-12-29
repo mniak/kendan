@@ -27,6 +27,46 @@ the original SVGs rather than substituting text glyphs. Layout tests check narro
 full-canvas selections, every corner, non-overlap and individually occupied input
 regions. This establishes layout invariants, not a pixel-identical Qt rendering claim.
 
+## Image-backed editor
+
+- Renderer fixtures check ordered composition, straight/premultiplied conversions,
+  crop bounds and PNG round trips independently of the window toolkit.
+- Native backend tests cover buffer conversion and validation without invoking
+  ScreenCaptureKit, permission APIs or monitor enumeration.
+- CLI invalid-argument tests ensure rejected capture requests fail before native calls.
+- Image-editor headless checks exercise selection-to-pixel mapping and export state.
+
+Native capture, permission prompts, save dialogs and fullscreen behaviour are not
+proven by these tests; native runtime evidence must be recorded separately.
+
+## Native capture overlay
+
+Capture mode carries the stable display ID from ScreenCaptureKit into window setup.
+Match NSScreen by display ID and use its full frame, not the visible/work area.
+Overlay mapping tests must cover Retina scale and negative monitor origins: the
+viewport has no panel margins and screenshot pixels map across its complete extent.
+Headless checks verify that capture mode has no preview headings/help layout and that
+Escape can close it. Native tiling-manager behaviour and Space transitions still
+require manual validation; test success alone is not that evidence.
+
+## Text annotation evidence
+
+Text tests cover multiline/accented content, shared committed raster and exported
+pixels, clipping, preceding-text blur composition, draft cancellation/commit,
+undo/redo and input shortcut precedence. Native IME sessions and actual pasting into
+external applications remain manual checks; headless text events do not establish
+complete platform input-method compatibility.
+
+## Move responsiveness checks
+
+`move_uses_latest_pointer_without_accumulating_delta_or_frame_delay` feeds multiple
+pointer movements in one UI frame and verifies the current rectangle against the
+last position and original grab offset, followed by release in the next frame.
+This detects input-state lag; it does not measure macOS compositor latency.
+Use the release bundle for the manual comparison: move a selection without annotations,
+then repeat over a document with strokes, on the same monitor/refresh-rate setting.
+Do not infer lower motion-to-photon latency solely from optimised compiler settings.
+
 Source files establish upstream behaviour. Corrected behaviour cites the specification
 decision instead. Rust snapshots and passing unit tests alone do not establish native
 capture or visual equivalence. The original QtTest and shell scripts are never run.

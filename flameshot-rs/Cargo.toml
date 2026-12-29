@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/fs-core", "crates/fs-config", "crates/fs-ui", "crates/fs-app"]
+members = ["crates/fs-core", "crates/fs-config", "crates/fs-render", "crates/fs-platform", "crates/fs-ui", "crates/fs-app"]
 resolver = "2"
 
 [workspace.package]
@@ -11,3 +11,11 @@ rust-version = "1.95"
 [workspace.dependencies]
 fs-config = { path = "crates/fs-config" }
 fs-ui = { path = "crates/fs-ui" }
+fs-render = { path = "crates/fs-render" }
+fs-platform = { path = "crates/fs-platform" }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

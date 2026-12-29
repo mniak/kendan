@@ -9,3 +9,7 @@ rust-version.workspace = true
 eframe = "0.38.1"
 egui_extras = { version = "0.38.1", default-features = false, features = ["svg"] }
 fs-config.workspace = true
+fs-render.workspace = true
+fs-platform.workspace = true
+raw-window-handle = "0.6.2"
+rfd = "0.18.0"

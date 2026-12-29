@@ -2,6 +2,7 @@ use eframe::egui::{Color32, Pos2, Rect, Vec2, pos2, vec2};
 
 pub(crate) const CANVAS_SIZE: Vec2 = vec2(1000.0, 620.0);
 
+#[cfg(test)]
 pub(crate) fn canvas_bounds() -> Rect {
     Rect::from_min_size(Pos2::ZERO, CANVAS_SIZE)
 }
@@ -15,16 +16,22 @@ pub(crate) enum Tool {
     Arrow,
     Rectangle,
     Ellipse,
+    Blur,
+    Number,
+    Text,
 }
 
 impl Tool {
-    pub const ALL: [(Self, &'static str); 6] = [
+    pub const ALL: [(Self, &'static str); 9] = [
         (Self::Select, "Select (V)"),
         (Self::Pencil, "Pencil (P)"),
         (Self::Line, "Line (D)"),
         (Self::Arrow, "Arrow (A)"),
         (Self::Rectangle, "Rect (R)"),
         (Self::Ellipse, "Ellipse (C)"),
+        (Self::Blur, "Blur (B)"),
+        (Self::Number, "Number stamp (N)"),
+        (Self::Text, "Text (T); double-click to edit"),
     ];
 }
 
@@ -34,10 +41,15 @@ pub(crate) struct Annotation {
     pub points: Vec<Pos2>,
     pub color: Color32,
     pub thickness: f32,
+    pub number: Option<u32>,
+    pub text: Option<String>,
 }
 
 impl Annotation {
     pub fn update(&mut self, position: Pos2) {
+        if matches!(self.tool, Tool::Number | Tool::Text) {
+            return;
+        }
         if self.tool == Tool::Pencil {
             if self
                 .points
@@ -52,12 +64,22 @@ impl Annotation {
     }
 
     pub fn is_valid(&self) -> bool {
+        if self.tool == Tool::Text {
+            return !self.points.is_empty()
+                && self
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| !text.trim().is_empty());
+        }
         if self.tool == Tool::Pencil {
             return !self.points.is_empty();
         }
         let delta = self.points[1] - self.points[0];
         match self.tool {
-            Tool::Rectangle | Tool::Ellipse => delta.x.abs() >= 1.0 && delta.y.abs() >= 1.0,
+            Tool::Rectangle | Tool::Ellipse | Tool::Blur => {
+                delta.x.abs() >= 1.0 && delta.y.abs() >= 1.0
+            }
+            Tool::Number => self.number.is_some_and(|number| number > 0),
             Tool::Line | Tool::Arrow => delta.length() >= 1.0,
             _ => false,
         }
@@ -70,8 +92,20 @@ pub(crate) struct Document {
     pub annotations: Vec<Annotation>,
 }
 
+impl Document {
+    pub fn next_number(&self) -> Option<u32> {
+        self.annotations
+            .iter()
+            .filter_map(|annotation| annotation.number)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+    }
+}
+
 pub(crate) struct History {
     pub document: Document,
+    pub revision: u64,
     undo: Vec<Document>,
     redo: Vec<Document>,
     limit: usize,
@@ -81,6 +115,7 @@ impl History {
     pub fn new(limit: u16) -> Self {
         Self {
             document: Document::default(),
+            revision: 0,
             undo: Vec::new(),
             redo: Vec::new(),
             limit: usize::from(limit),
@@ -96,6 +131,7 @@ impl History {
             self.undo.remove(0);
         }
         self.redo.clear();
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn can_undo(&self) -> bool {
@@ -108,6 +144,7 @@ impl History {
 
     pub fn undo(&mut self) {
         if let Some(previous) = self.undo.pop() {
+            self.revision = self.revision.wrapping_add(1);
             self.redo
                 .push(std::mem::replace(&mut self.document, previous));
         }
@@ -115,6 +152,7 @@ impl History {
 
     pub fn redo(&mut self) {
         if let Some(next) = self.redo.pop() {
+            self.revision = self.revision.wrapping_add(1);
             self.undo.push(std::mem::replace(&mut self.document, next));
         }
     }
@@ -168,10 +206,14 @@ impl Handle {
     }
 }
 
-pub(crate) fn move_selection(rect: Rect, delta: Vec2) -> Rect {
+pub(crate) fn move_selection(rect: Rect, delta: Vec2, bounds: Rect) -> Rect {
     rect.translate(vec2(
-        delta.x.clamp(-rect.min.x, CANVAS_SIZE.x - rect.max.x),
-        delta.y.clamp(-rect.min.y, CANVAS_SIZE.y - rect.max.y),
+        delta
+            .x
+            .clamp(bounds.min.x - rect.min.x, bounds.max.x - rect.max.x),
+        delta
+            .y
+            .clamp(bounds.min.y - rect.min.y, bounds.max.y - rect.max.y),
     ))
 }
 
@@ -183,6 +225,8 @@ pub(crate) enum GestureKind {
 }
 
 pub(crate) struct Gesture {
+    pub bounds: Rect,
+    pub revision: u64,
     pub start: Pos2,
     pub kind: GestureKind,
     pub document: Document,
@@ -190,13 +234,14 @@ pub(crate) struct Gesture {
 
 impl Gesture {
     pub fn update(&mut self, position: Pos2) {
-        let position = canvas_bounds().clamp(position);
+        let position = self.bounds.clamp(position);
         match self.kind {
             GestureKind::Select => {
                 self.document.selection = Some(Rect::from_two_pos(self.start, position));
             }
             GestureKind::Move(rect) => {
-                self.document.selection = Some(move_selection(rect, position - self.start));
+                self.document.selection =
+                    Some(move_selection(rect, position - self.start, self.bounds));
             }
             GestureKind::Resize(rect, handle) => {
                 self.document.selection = Some(handle.resize(rect, position));
@@ -204,6 +249,7 @@ impl Gesture {
             GestureKind::Draw => {
                 if let Some(annotation) = self.document.annotations.last_mut() {
                     annotation.update(position);
+                    self.revision = self.revision.wrapping_add(1);
                 }
             }
         }
@@ -218,10 +264,10 @@ impl Gesture {
             }
             _ => {
                 let selection = self.document.selection?;
-                if selection.width() < 2.0 || selection.height() < 2.0 {
+                if selection.width() < 1.0 || selection.height() < 1.0 {
                     return None;
                 }
-                self.document.selection = Some(selection.intersect(canvas_bounds()));
+                self.document.selection = Some(selection.intersect(self.bounds));
             }
         }
         Some(self.document)
@@ -238,13 +284,67 @@ mod tests {
             points: vec![pos2(20.0, 30.0)],
             color: Color32::RED,
             thickness: 4.0,
+            number: None,
+            text: None,
         }
+    }
+
+    #[test]
+    fn numbered_stamps_follow_document_undo_redo_clear_and_branching() {
+        let mut history = History::default();
+        let stamp = |number| Annotation {
+            tool: Tool::Number,
+            points: vec![pos2(20.0, 30.0); 2],
+            color: Color32::RED,
+            thickness: 4.0,
+            number: Some(number),
+            text: None,
+        };
+        for number in 1..=3 {
+            assert_eq!(history.document.next_number(), Some(number));
+            let mut next = history.document.clone();
+            next.annotations.push(stamp(number));
+            history.commit(next);
+        }
+        history.undo();
+        assert_eq!(history.document.next_number(), Some(3));
+        history.redo();
+        assert_eq!(history.document.next_number(), Some(4));
+        history.undo();
+        let mut next = history.document.clone();
+        next.annotations.push(stamp(3));
+        next.annotations.last_mut().unwrap().color = Color32::BLUE;
+        history.commit(next);
+        assert!(!history.can_redo());
+        let mut empty = history.document.clone();
+        empty.annotations.clear();
+        history.commit(empty);
+        assert_eq!(history.document.next_number(), Some(1));
+        history.undo();
+        assert_eq!(history.document.next_number(), Some(4));
+    }
+
+    #[test]
+    fn stamp_click_is_valid_and_drag_does_not_change_stamp_position() {
+        let mut stamp = Annotation {
+            tool: Tool::Number,
+            points: vec![pos2(20.0, 30.0); 2],
+            color: Color32::RED,
+            thickness: 4.0,
+            number: Some(1),
+            text: None,
+        };
+        assert!(stamp.is_valid());
+        stamp.update(pos2(70.0, 80.0));
+        assert_eq!(stamp.points, vec![pos2(20.0, 30.0); 2]);
     }
 
     #[test]
     fn whole_gesture_is_one_undo_step_and_redo_restores_style_and_points() {
         let mut history = History::default();
         let mut gesture = Gesture {
+            bounds: canvas_bounds(),
+            revision: 0,
             start: pos2(20.0, 30.0),
             kind: GestureKind::Draw,
             document: Document {
@@ -296,6 +396,8 @@ mod tests {
     fn selection_move_is_bounded_and_does_not_move_annotations() {
         let rect = Rect::from_min_size(pos2(50.0, 50.0), vec2(200.0, 100.0));
         let mut gesture = Gesture {
+            bounds: canvas_bounds(),
+            revision: 0,
             start: rect.center(),
             kind: GestureKind::Move(rect),
             document: Document {
@@ -320,6 +422,8 @@ mod tests {
         });
         let before = history.document.clone();
         let gesture = Gesture {
+            bounds: canvas_bounds(),
+            revision: 0,
             start: pos2(40.0, 40.0),
             kind: GestureKind::Select,
             document: Document {

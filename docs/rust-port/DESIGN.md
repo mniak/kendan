@@ -43,7 +43,7 @@ the only part that needs a retained-mode widget toolkit.
 | Text shaping and layout | `cosmic-text` + `fontdb` | 0.19 |
 | SVG icons | `resvg` / `usvg` | 0.51 |
 | Image codecs | `image` + `fast_image_resize` | 0.25 / 6.2 |
-| macOS capture | `screencapturekit` | 12.0 |
+| macOS capture | `objc2-screen-capture-kit` (direct framework bindings) | 0.3.2 |
 | macOS native glue | `objc2-app-kit`, `objc2-core-graphics` | 0.3 |
 | Windows capture | `windows-capture` | 2.0 |
 | X11 | `x11rb` | 0.14 |

@@ -8,6 +8,12 @@ enum Command {
     Preview,
     PreviewConfig(PathBuf),
     CheckConfig(PathBuf),
+    Monitors,
+    RequestPermission,
+    Capture {
+        monitor: usize,
+        config: Option<PathBuf>,
+    },
 }
 
 fn parse(args: &[String]) -> Result<Command, String> {
@@ -16,6 +22,9 @@ fn parse(args: &[String]) -> Result<Command, String> {
         [flag] if flag == "--help" || flag == "-h" => Ok(Command::Help),
         [flag] if flag == "--version" || flag == "-v" => Ok(Command::Version),
         [command] if command == "preview" => Ok(Command::Preview),
+        [command] if command == "monitors" => Ok(Command::Monitors),
+        [command] if command == "request-permission" => Ok(Command::RequestPermission),
+        [command, rest @ ..] if command == "gui" => parse_capture(rest),
         [command, flag, path] if command == "preview" && flag == "--config" => {
             Ok(Command::PreviewConfig(PathBuf::from(path)))
         }
@@ -24,6 +33,34 @@ fn parse(args: &[String]) -> Result<Command, String> {
         }
         _ => Err("unsupported arguments; see --help".into()),
     }
+}
+
+fn parse_capture(args: &[String]) -> Result<Command, String> {
+    let mut monitor = None;
+    let mut config = None;
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--monitor" if monitor.is_none() => {
+                let value = args.next().ok_or("--monitor requires an index")?;
+                monitor = Some(
+                    value
+                        .parse::<usize>()
+                        .map_err(|_| "invalid monitor index")?,
+                );
+            }
+            "--config" if config.is_none() => {
+                config = Some(PathBuf::from(
+                    args.next().ok_or("--config requires a path")?,
+                ));
+            }
+            _ => return Err(format!("unsupported or repeated option: {flag}")),
+        }
+    }
+    Ok(Command::Capture {
+        monitor: monitor.unwrap_or(0),
+        config,
+    })
 }
 
 fn execute(command: Command) -> Result<(), String> {
@@ -35,10 +72,14 @@ fn execute(command: Command) -> Result<(), String> {
                  Commands:\n  \
                  preview                 Open the synthetic editor preview\n  \
                  preview --config <path> Use editor settings from an INI file\n  \
+                 monitors                List available macOS displays\n  \
+                 request-permission      Request macOS Screen Recording access\n  \
+                 gui [--monitor N] [--config path]\n                          Capture display N (default 0) and open the editor\n  \
                  config --check <path>   Validate an INI file without modifying it\n  \
                  --version               Print version\n  \
                  --help                  Show this help\n\n\
-                 Native screenshot capture and upstream CLI parity are not yet implemented."
+                 Native capture requires macOS 14+ and Screen Recording permission.\n\
+                 Full upstream CLI parity is not yet implemented."
             );
             Ok(())
         }
@@ -47,6 +88,46 @@ fn execute(command: Command) -> Result<(), String> {
             Ok(())
         }
         Command::Preview => fs_ui::run_preview().map_err(|error| error.to_string()),
+        Command::Monitors => {
+            for (index, monitor) in fs_platform::monitors()?.iter().enumerate() {
+                println!(
+                    "{index}: display {} ({}x{} pixels)",
+                    monitor.id, monitor.width, monitor.height
+                );
+            }
+            Ok(())
+        }
+        Command::RequestPermission => {
+            println!(
+                "Requesting Screen Recording access. A cargo-run executable may be listed under its terminal host, not flameshot-rs. To use a separate app identity, build with python3 scripts/bundle-macos.py and launch the generated Flameshot Rust.app through open."
+            );
+            if fs_platform::request_permission()? {
+                println!("Screen Recording access is granted.");
+                Ok(())
+            } else {
+                Err("Screen Recording access is not yet granted. Opening System Settings does not guarantee that a new entry or prompt appears. Enable the terminal host used for cargo run, or add the generated Flameshot Rust.app with the + button if available. Quit and reopen the authorised app before retrying. The original Flameshot permission is separate.".into())
+            }
+        }
+        Command::Capture { monitor, config } => {
+            let config = match config {
+                Some(path) => read_config(&path)?,
+                None => fs_config::Config::default(),
+            };
+            for diagnostic in config.validate() {
+                eprintln!("flameshot-rs: warning: {diagnostic}");
+            }
+            let capture = fs_platform::capture_monitor(monitor)?;
+            fs_ui::run_capture_overlay(
+                fs_render::Image {
+                    width: capture.width,
+                    height: capture.height,
+                    rgba: capture.rgba,
+                },
+                config.editor().clone(),
+                capture.display_id,
+            )
+            .map_err(|error| error.to_string())
+        }
         Command::PreviewConfig(path) => {
             let config = read_config(&path)?;
             for diagnostic in config.validate() {
@@ -110,5 +191,31 @@ mod tests {
         assert!(
             matches!(command, Command::CheckConfig(path) if path == std::path::Path::new("a b.ini"))
         );
+    }
+
+    #[test]
+    fn capture_options_validate_before_native_calls() {
+        for arguments in [
+            vec!["gui", "--monitor"],
+            vec!["gui", "--monitor", "-1"],
+            vec!["gui", "--monitor", "NaN"],
+            vec!["gui", "--monitor", "0", "--monitor", "1"],
+            vec!["gui", "--config"],
+            vec!["gui", "unknown"],
+        ] {
+            assert!(parse(&arguments.into_iter().map(String::from).collect::<Vec<_>>()).is_err());
+        }
+        let command =
+            parse(&["gui", "--config", "a b.ini", "--monitor", "2"].map(String::from)).unwrap();
+        assert!(
+            matches!(command, Command::Capture { monitor: 2, config: Some(path) } if path == std::path::Path::new("a b.ini"))
+        );
+        assert!(matches!(
+            parse(&["gui".into()]),
+            Ok(Command::Capture {
+                monitor: 0,
+                config: None
+            })
+        ));
     }
 }

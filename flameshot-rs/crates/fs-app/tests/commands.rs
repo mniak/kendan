@@ -10,7 +10,7 @@ fn help_is_headless_and_explains_preview_scope() {
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("synthetic editor preview"));
-    assert!(text.contains("not yet implemented"));
+    assert!(text.contains("CLI parity is not yet implemented"));
     assert!(output.stderr.is_empty());
 }
 
@@ -20,6 +20,21 @@ fn invalid_invocation_has_nonzero_status() {
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8(output.stderr).unwrap().contains("error:"));
+}
+
+#[test]
+fn invalid_capture_options_fail_before_requesting_capture() {
+    for arguments in [
+        vec!["gui", "--monitor", "-1"],
+        vec!["gui", "--monitor"],
+        vec!["gui", "--config"],
+    ] {
+        let output = binary().args(arguments).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(!error.contains("Screen Recording"));
+        assert!(error.contains("error:"));
+    }
 }
 
 #[test]

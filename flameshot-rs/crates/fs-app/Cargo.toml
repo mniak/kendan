@@ -8,3 +8,5 @@ rust-version.workspace = true
 [dependencies]
 fs-config.workspace = true
 fs-ui.workspace = true
+fs-platform.workspace = true
+fs-render.workspace = true

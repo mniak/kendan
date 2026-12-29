@@ -1,7 +1,7 @@
 use crate::document::Tool;
 use eframe::egui::{self, Color32, Order, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
-pub(crate) const BUTTON_COUNT: usize = 11;
+pub(crate) const BUTTON_COUNT: usize = 16;
 const BUTTON_SIZE: f32 = 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,11 +11,17 @@ pub(crate) enum Action {
     Redo,
     Clear,
     Cancel,
+    Save,
+    Copy,
     Settings,
 }
 
 impl Action {
     pub const ALL: [Self; BUTTON_COUNT] = [
+        Self::Copy,
+        Self::Tool(Tool::Blur),
+        Self::Tool(Tool::Number),
+        Self::Tool(Tool::Text),
         Self::Tool(Tool::Pencil),
         Self::Tool(Tool::Line),
         Self::Tool(Tool::Arrow),
@@ -26,6 +32,7 @@ impl Action {
         Self::Redo,
         Self::Clear,
         Self::Cancel,
+        Self::Save,
         Self::Settings,
     ];
 
@@ -43,7 +50,9 @@ impl Action {
             Self::Redo => "Redo (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y)",
             Self::Clear => "Clear annotations",
             Self::Cancel => "Cancel selection (Esc); annotations are retained",
-            Self::Settings => "Tool Settings — color and thickness",
+            Self::Save => "Save selection as PNG (Ctrl/Cmd+S); unavailable in synthetic preview",
+            Self::Copy => "Copy selection (Ctrl/Cmd+C); unavailable in synthetic preview",
+            Self::Settings => "Tool Settings — color, thickness and text size",
         }
     }
 
@@ -78,10 +87,15 @@ impl Action {
             Self::Tool(Tool::Select) => icon!("cursor-move"),
             Self::Tool(Tool::Rectangle) => icon!("square-outline"),
             Self::Tool(Tool::Ellipse) => icon!("circle-outline"),
+            Self::Tool(Tool::Blur) => icon!("pixelate"),
+            Self::Tool(Tool::Number) => icon!("circlecount-outline"),
+            Self::Tool(Tool::Text) => icon!("text"),
             Self::Undo => icon!("undo-variant"),
             Self::Redo => icon!("redo-variant"),
             Self::Clear => icon!("delete"),
             Self::Cancel => icon!("close"),
+            Self::Save => icon!("content-save"),
+            Self::Copy => icon!("content-copy"),
             Self::Settings => icon!("config"),
         }
     }
@@ -387,9 +401,14 @@ mod tests {
                 .all(|rect| rect.bottom() < selection.top())
         );
         assert!(
-            buttons[9..]
+            buttons[9..12]
                 .iter()
                 .all(|rect| rect.right() < selection.left())
+        );
+        assert!(
+            buttons[12..]
+                .iter()
+                .all(|rect| rect.top() > buttons[0].bottom())
         );
         assert!(buttons.iter().all(|rect| !rect.intersects(selection)));
     }

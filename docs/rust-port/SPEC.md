@@ -74,6 +74,12 @@ Consequences, which shape everything downstream:
 
 No platform may require a display server that is not native to it.
 
+The first native implementation uses `SCScreenshotManager` through
+`objc2-screen-capture-kit` and therefore requires macOS 14+. Capture and enumeration
+preflight access; a separate explicit `request-permission` command requests Screen
+Recording access. The `gui` capture uses a borderless floating native overlay on
+the captured display. The synthetic `preview` remains a normal decorated window.
+
 ---
 
 ## 3. Delivery order
