@@ -493,6 +493,12 @@ Range is 1–50.
 
 Required reproductions:
 
+Current user-approved port controls: Enter triggers image Copy; Shift+Enter inserts
+a newline during text editing, and Cmd/Ctrl+Enter commits text without copying.
+IME candidate confirmation and focused sidebar fields retain their own Enter handling.
+The numbered stamp button must visibly contain a digit, independent of SVG font
+support. Sidebar controls are grouped by active tool with a next-number preview.
+
 - **Toolbar appearance (confirmed after preview review):** original SVG icons inside
   circular buttons, using the configured UI colour, placed along the selection edges.
   Action names and shortcuts appear in tooltips rather than persistent text buttons.

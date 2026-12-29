@@ -6,6 +6,18 @@
 
 ## 1. Delivery rules and decisions
 
+User workflow update: after finishing an implementation and its required checks,
+commit and push the reviewed task changes to `origin/feat/rust-port`. This explicit
+standing authorisation supersedes this roadmap's earlier no-commit default for this
+port. The integrator remains the only writer of commits/pushes, excludes unrelated
+user work and reports failures rather than claiming publication succeeded.
+
+Current UX iteration: Enter performs Copy; while composing text, Shift+Enter inserts
+a newline and Cmd/Ctrl+Enter keeps commit-only behavior. Respect IME composition and
+focused sidebar inputs. Make the numbered-stamp button visibly show a digit even
+when SVG text rendering is unavailable; polish the sidebar with a tool header,
+grouped controls, preset colours, next-number preview and compact keyboard hints.
+
 ### Wave B: image-backed editing
 
 Interaction update: blur must preview while dragging, via a bounded latest-request

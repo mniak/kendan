@@ -51,6 +51,11 @@ require manual validation; test success alone is not that evidence.
 
 ## Text annotation evidence
 
+Enter-to-copy checks cover valid/missing capture selections, active text drafts,
+Shift+Enter newlines, sidebar field focus and IME composition confirmation. The
+number-toolbar regression inspects painted text so a valid SVG containing an ignored
+`<text>` element cannot silently leave the tool's glyph blank again.
+
 Live effect tests additionally exercise bounded latest-only worker requests,
 cancellation, completion without another pointer movement, and preview/export mode
 selection. Sidebar tests assert a fixed full-image coordinate system, contextual

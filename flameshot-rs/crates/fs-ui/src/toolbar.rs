@@ -51,7 +51,7 @@ impl Action {
             Self::Clear => "Clear annotations",
             Self::Cancel => "Cancel selection (Esc); annotations are retained",
             Self::Save => "Save selection as PNG (Ctrl/Cmd+S); unavailable in synthetic preview",
-            Self::Copy => "Copy selection (Ctrl/Cmd+C); unavailable in synthetic preview",
+            Self::Copy => "Copy selection (Enter or Ctrl/Cmd+C); unavailable in synthetic preview",
             Self::Settings => "Tool settings (Space)",
         }
     }
@@ -189,6 +189,20 @@ pub(crate) fn circle_button(
                     90
                 }))
                 .paint_at(ui, Rect::from_center_size(rect.center(), rect.size() * 0.6));
+            if action == Action::Tool(Tool::Number) {
+                let color = if is_dark(fill) {
+                    Color32::WHITE
+                } else {
+                    Color32::BLACK
+                };
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "1",
+                    egui::FontId::monospace(rect.height() * 0.36),
+                    color.gamma_multiply(if style.enabled { 1.0 } else { 0.35 }),
+                );
+            }
             let response = response.on_hover_text(action.label());
             style.enabled && response.clicked()
         })
@@ -321,6 +335,43 @@ mod tests {
             }
         }
         buttons
+    }
+
+    #[test]
+    fn number_button_draws_its_digit_without_svg_text_support() {
+        let ctx = egui::Context::default();
+        egui_extras::install_image_loaders(&ctx);
+        let mut output = None;
+        for _ in 0..2 {
+            if let Some(mut previous) = output.take() {
+                let previous: &mut egui::FullOutput = &mut previous;
+                previous.textures_delta.clear();
+            }
+            output = Some(ctx.run_ui(egui::RawInput::default(), |_| {
+                circle_button(
+                    &ctx,
+                    0,
+                    Rect::from_min_size(pos2(20.0, 20.0), Vec2::splat(32.0)),
+                    Action::Tool(Tool::Number),
+                    ButtonStyle {
+                        base: Color32::from_rgb(116, 0, 150),
+                        active: Color32::BLACK,
+                        selected: false,
+                        enabled: true,
+                    },
+                );
+            }));
+        }
+        let mut output = output.unwrap();
+        fn has_digit(shape: &egui::Shape) -> bool {
+            match shape {
+                egui::Shape::Text(text) => text.galley.text() == "1",
+                egui::Shape::Vec(shapes) => shapes.iter().any(has_digit),
+                _ => false,
+            }
+        }
+        assert!(output.shapes.iter().any(|shape| has_digit(&shape.shape)));
+        output.textures_delta.clear();
     }
 
     #[test]

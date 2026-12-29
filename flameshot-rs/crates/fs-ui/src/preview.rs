@@ -17,6 +17,12 @@ struct TextDraft {
     rect: Option<Rect>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum TextCompletion {
+    Commit,
+    Copy,
+}
+
 pub(crate) struct Preview {
     history: History,
     gesture: Option<Gesture>,
@@ -31,6 +37,8 @@ pub(crate) struct Preview {
     tool_thicknesses: [f32; Tool::ALL.len()],
     text_size: f32,
     text_draft: Option<TextDraft>,
+    ime_composing: bool,
+    text_completion: Option<TextCompletion>,
     settings_open: bool,
     ui_color: Color32,
     contrast_ui_color: Color32,
@@ -64,6 +72,8 @@ impl Preview {
             tool_thicknesses: [config.draw_thickness.clamp(1, 30) as f32; Tool::ALL.len()],
             text_size: config.draw_font_size.saturating_add(8).clamp(8, 200) as f32,
             text_draft: None,
+            ime_composing: false,
+            text_completion: None,
             settings_open: false,
             ui_color: color32(config.ui_color),
             contrast_ui_color: color32(config.contrast_ui_color),
@@ -322,6 +332,7 @@ impl Preview {
     }
 
     fn start_text(&mut self, position: Pos2, editing: Option<usize>) {
+        self.ime_composing = false;
         self.select_tool(Tool::Text);
         let annotation = editing
             .map(|index| self.history.document.annotations[index].clone())
@@ -399,6 +410,7 @@ impl Preview {
     }
 
     fn show_text_editor(&mut self, ctx: &egui::Context, canvas: Canvas) {
+        let completion = self.text_completion.take();
         let Some(draft) = &mut self.text_draft else {
             return;
         };
@@ -436,6 +448,10 @@ impl Preview {
                 let response = ui.add(
                     egui::TextEdit::multiline(draft.annotation.text.get_or_insert_default())
                         .id(text_edit_id())
+                        .return_key(egui::KeyboardShortcut::new(
+                            egui::Modifiers::SHIFT,
+                            Key::Enter,
+                        ))
                         .font(font.clone())
                         .layouter(&mut layouter)
                         .text_color(self.color)
@@ -457,6 +473,14 @@ impl Preview {
             });
         }
         draft.rect = Some(result.inner);
+        if completion == Some(TextCompletion::Copy) {
+            self.request_copy();
+        } else if completion == Some(TextCompletion::Commit) {
+            self.commit_text();
+        }
+        if completion.is_some() && self.text_draft.is_none() {
+            ctx.memory_mut(|memory| memory.surrender_focus(text_edit_id()));
+        }
     }
 
     fn document(&self) -> &Document {
@@ -505,6 +529,29 @@ impl Preview {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        self.text_completion = None;
+        let ime_event = ctx.input(|input| {
+            if !input.focused {
+                self.ime_composing = false;
+            }
+            let mut seen = false;
+            for event in &input.events {
+                if let Event::Ime(event) = event {
+                    seen = true;
+                    match event {
+                        egui::ImeEvent::Preedit { text, .. } => {
+                            self.ime_composing = !text.is_empty()
+                        }
+                        egui::ImeEvent::Commit(_) => self.ime_composing = false,
+                        _ => (),
+                    }
+                }
+            }
+            seen
+        });
+        if self.ime_composing || ime_event {
+            return;
+        }
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             self.escape(ctx, egui::Popup::is_any_open(ctx));
             return;
@@ -517,17 +564,26 @@ impl Preview {
             self.settings_open = !self.settings_open;
         }
         if self.text_draft.is_some() {
-            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::Enter)) {
-                self.commit_text();
-                ctx.memory_mut(|memory| memory.surrender_focus(text_edit_id()));
-            } else if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::S)) {
-                self.request_save();
-                ctx.memory_mut(|memory| memory.surrender_focus(text_edit_id()));
+            if !egui::Popup::is_any_open(ctx)
+                && ctx.memory(|memory| memory.focused().is_none_or(|id| id == text_edit_id()))
+            {
+                if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::Enter)) {
+                    self.text_completion = Some(TextCompletion::Commit);
+                } else if consume_plain_enter(ctx) {
+                    self.text_completion = Some(TextCompletion::Copy);
+                } else if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::S))
+                {
+                    self.request_save();
+                    ctx.memory_mut(|memory| memory.surrender_focus(text_edit_id()));
+                }
             }
             return;
         }
         if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
             return;
+        }
+        if consume_plain_enter(ctx) {
+            self.request_copy();
         }
         ctx.input_mut(|input| {
             if input.consume_key(egui::Modifiers::COMMAND, Key::C) {
@@ -662,18 +718,24 @@ impl Preview {
                     ui.set_min_size(rect.size());
                     ui.set_max_size(rect.size());
                     ui.set_clip_rect(rect);
-                    ui.painter().rect_filled(rect, 0.0, ui.visuals().panel_fill);
-                    ui.visuals_mut().selection.bg_fill = self.ui_color;
-                    ui.visuals_mut().selection.stroke =
-                        Stroke::new(1.0, contrast_text(self.ui_color));
-                    ui.visuals_mut().widgets.active.bg_fill = self.ui_color;
-                    ui.visuals_mut().widgets.active.fg_stroke =
-                        Stroke::new(1.0, contrast_text(self.ui_color));
-                    egui::Frame::NONE.inner_margin(12.0).show(ui, |ui| {
-                        ui.set_width((rect.width() - 24.0).max(0.0));
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            self.tool_settings(ui);
-                        });
+                    ui.set_visuals(egui::Visuals::dark());
+                    ui.visuals_mut().override_text_color = Some(Color32::from_rgb(225, 228, 233));
+                    ui.visuals_mut().selection.bg_fill = Color32::from_rgb(57, 67, 82);
+                    ui.visuals_mut().selection.stroke = Stroke::new(1.0, Color32::WHITE);
+                    ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
+                    ui.spacing_mut().button_padding = vec2(10.0, 7.0);
+                    ui.painter()
+                        .rect_filled(rect, 0.0, Color32::from_rgb(27, 29, 34));
+                    ui.painter().line_segment(
+                        [rect.right_top(), rect.right_bottom()],
+                        Stroke::new(1.0, Color32::from_rgb(63, 67, 76)),
+                    );
+                    egui::Frame::NONE.inner_margin(16.0).show(ui, |ui| {
+                        ui.set_width((rect.width() - 32.0).max(0.0));
+                        egui::ScrollArea::vertical()
+                            .max_height((rect.height() - 32.0).max(0.0))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| self.tool_settings(ui));
                     });
                 });
             regions.settings = Some(rect);
@@ -682,57 +744,142 @@ impl Preview {
     }
 
     fn tool_settings(&mut self, ui: &mut egui::Ui) {
-        ui.strong("Tool settings");
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("TOOL SETTINGS")
+                    .size(10.0)
+                    .color(Color32::GRAY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(egui::Button::new("×").frame(false))
+                    .on_hover_text("Close tool settings (Space)")
+                    .clicked()
+                {
+                    self.settings_open = false;
+                }
+            });
+        });
+        let (name, shortcut) = match self.tool {
+            Tool::Select => ("Select / move", "V"),
+            Tool::Pencil => ("Pencil", "P"),
+            Tool::Line => ("Line", "D"),
+            Tool::Arrow => ("Arrow", "A"),
+            Tool::Rectangle => ("Rectangle", "R"),
+            Tool::Ellipse => ("Ellipse", "C"),
+            Tool::Blur => ("Gaussian blur", "B"),
+            Tool::Pixelate => ("Pixelate", "B"),
+            Tool::Number => ("Number stamp", "N"),
+            Tool::Text => ("Text", "T"),
+        };
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(name).size(19.0).strong());
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(48, 52, 61))
+                .corner_radius(5)
+                .inner_margin(5.0)
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(shortcut).monospace().size(11.0));
+                });
+        });
+        ui.add_space(4.0);
         ui.separator();
         if self.tool == Tool::Select {
             ui.label(
                 "Drag to select a region. Drag inside it to move, or drag its handles to resize.",
             );
-            return;
-        }
-        if matches!(self.tool, Tool::Blur | Tool::Pixelate) {
-            ui.label("Mode");
+        } else if matches!(self.tool, Tool::Blur | Tool::Pixelate) {
+            settings_section(ui, "Effect");
             let mut mode = self.blur_mode;
-            egui::ComboBox::from_id_salt("blur_mode")
-                .selected_text(if mode == Tool::Blur {
-                    "Gaussian blur"
-                } else {
-                    "Pixelate"
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut mode, Tool::Blur, "Gaussian blur");
-                    ui.selectable_value(&mut mode, Tool::Pixelate, "Pixelate");
-                });
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut mode, Tool::Blur, "Gaussian");
+                ui.selectable_value(&mut mode, Tool::Pixelate, "Pixelate");
+            });
             if mode != self.tool {
                 self.select_tool(mode);
             }
             if mode == Tool::Blur {
-                ui.label("Radius");
-                ui.add(egui::Slider::new(&mut self.blur_size, 1.0..=30.0).suffix(" px"));
+                settings_size(ui, "Radius", &mut self.blur_size, 1.0..=30.0);
             } else {
-                ui.label("Block size");
-                ui.add(egui::Slider::new(&mut self.pixelate_size, 2.0..=64.0).suffix(" px"));
+                settings_size(ui, "Block size", &mut self.pixelate_size, 2.0..=64.0);
             }
-            return;
+            ui.small("Drag across the image to apply the effect.");
+        } else {
+            if self.tool == Tool::Number {
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 22.0, self.color);
+                    let next = self.history.document.next_number();
+                    ui.painter().text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        next.map_or_else(|| "–".into(), |number| number.to_string()),
+                        FontId::monospace(20.0),
+                        contrast_text(self.color),
+                    );
+                    ui.vertical(|ui| {
+                        ui.strong("Next number");
+                        ui.small(next.map_or_else(
+                            || "Sequence complete".into(),
+                            |number| format!("Current: {number}"),
+                        ));
+                    });
+                });
+                ui.label("Click to place 1, 2, 3…");
+                ui.small("Each click adds the next number.");
+            }
+            settings_section(ui, "Colour");
+            ui.horizontal_wrapped(|ui| {
+                for (label, color) in [
+                    ("Red", Color32::from_rgb(239, 68, 68)),
+                    ("Amber", Color32::from_rgb(245, 179, 52)),
+                    ("Green", Color32::from_rgb(68, 196, 132)),
+                    ("Blue", Color32::from_rgb(75, 145, 245)),
+                    ("Violet", Color32::from_rgb(174, 113, 240)),
+                    ("White", Color32::WHITE),
+                    ("Black", Color32::BLACK),
+                ] {
+                    let (rect, response) = ui.allocate_exact_size(vec2(22.0, 26.0), Sense::click());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::Role::Button,
+                            true,
+                            self.color == color,
+                            label,
+                        )
+                    });
+                    ui.painter().circle_filled(rect.center(), 9.0, color);
+                    if self.color == color || response.hovered() || response.has_focus() {
+                        ui.painter().circle_stroke(
+                            rect.center(),
+                            11.0,
+                            Stroke::new(1.5, Color32::WHITE),
+                        );
+                    }
+                    if response.on_hover_text(label).clicked() {
+                        self.color = color;
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.color_edit_button_srgba(&mut self.color);
+                ui.small("Custom colour");
+            });
+            match self.tool {
+                Tool::Number => settings_size(ui, "Size", &mut self.stamp_size, 1.0..=100.0),
+                Tool::Text => settings_size(ui, "Font size", &mut self.text_size, 8.0..=200.0),
+                _ => settings_size(ui, "Stroke", &mut self.thickness, 1.0..=30.0),
+            }
         }
-        ui.horizontal(|ui| {
-            ui.label("Color");
-            ui.color_edit_button_srgba(&mut self.color);
-        });
-        match self.tool {
-            Tool::Number => {
-                ui.label("Size");
-                ui.add(egui::Slider::new(&mut self.stamp_size, 1.0..=100.0).suffix(" px"));
-            }
-            Tool::Text => {
-                ui.label("Font size");
-                ui.add(egui::Slider::new(&mut self.text_size, 8.0..=200.0).suffix(" px"));
-            }
-            _ => {
-                ui.label("Thickness");
-                ui.add(egui::Slider::new(&mut self.thickness, 1.0..=30.0).suffix(" px"));
-            }
+        ui.add_space(16.0);
+        ui.separator();
+        ui.small("Enter  Copy selection");
+        ui.small("[ / ]  Adjust size · Space  Settings");
+        if self.tool == Tool::Text {
+            ui.small("Shift+Enter  New line");
+            ui.small("Ctrl/Cmd+Enter  Finish text");
         }
+        ui.small("Esc  Dismiss / cancel");
     }
 
     fn handle_at(&self, position: Pos2, scale: f32) -> Option<Handle> {
@@ -1022,7 +1169,7 @@ impl Preview {
         egui::Frame::central_panel(ui.style()).show(ui, |ui| {
             if self.image.is_some() {
                 ui.heading("Image editor");
-                ui.label("Select a region, annotate, then save as PNG · Ctrl/Cmd+S");
+                ui.label("Select a region, annotate, then Enter to copy · Ctrl/Cmd+S to save");
             } else {
                 ui.heading("Synthetic editor preview");
                 ui.label("Generated artwork only · PNG Save is disabled");
@@ -1036,7 +1183,7 @@ impl Preview {
             ui.checkbox(&mut self.show_help, "Show shortcut help");
             if self.show_help {
                 ui.label("V: select / move · P/D/A/R/C: draw · B: blur · N: number · T: text · [ / ]: size · Space: tool settings");
-                ui.label("Text: Enter for newline · Ctrl/Cmd+Enter to finish · Esc to cancel · double-click to edit");
+                ui.label("Enter: copy · Text: Shift+Enter for newline · Ctrl/Cmd+Enter to finish · Esc to cancel · double-click to edit");
                 ui.label("Ctrl/Cmd+Z: undo · Ctrl/Cmd+Shift+Z: redo · Esc: cancel gesture, then selection");
             }
             ui.separator();
@@ -1126,6 +1273,45 @@ impl Preview {
 
 fn text_edit_id() -> egui::Id {
     egui::Id::unique("preview_text_edit")
+}
+
+fn consume_plain_enter(ctx: &egui::Context) -> bool {
+    ctx.input_mut(|input| {
+        let mut pressed = false;
+        input.events.retain(|event| {
+            if let Event::Key {
+                key: Key::Enter,
+                pressed: true,
+                repeat,
+                modifiers,
+                ..
+            } = event
+                && modifiers.is_none()
+            {
+                pressed |= !repeat;
+                false
+            } else {
+                true
+            }
+        });
+        pressed
+    })
+}
+
+fn settings_section(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(6.0);
+    ui.label(egui::RichText::new(title).size(12.0).strong());
+}
+
+fn settings_size(
+    ui: &mut egui::Ui,
+    title: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+) {
+    settings_section(ui, title);
+    ui.spacing_mut().slider_width = (ui.available_width() - 68.0).max(24.0);
+    ui.add(egui::Slider::new(value, range).suffix(" px").integer());
 }
 
 fn color32(color: fs_config::Color) -> Color32 {
@@ -1335,6 +1521,189 @@ mod tests {
     }
 
     #[test]
+    fn enter_requests_the_same_copy_as_the_button_with_or_without_selection() {
+        for captured in [false, true] {
+            for selected in [false, true] {
+                let ctx = egui::Context::default();
+                let mut editor = if captured {
+                    overlay_editor()
+                } else {
+                    text_editor()
+                };
+                editor.history.document.selection = selected.then(|| editor.bounds());
+                editor.tool = Tool::Select;
+                editor.settings_open = true;
+                text_frame(&mut editor, &ctx, vec![]).textures_delta.clear();
+                let before = editor.history.document.clone();
+                text_frame(
+                    &mut editor,
+                    &ctx,
+                    vec![key(Key::Enter, egui::Modifiers::NONE)],
+                )
+                .textures_delta
+                .clear();
+                let keyboard = (editor.copy_requested, editor.status.clone());
+                assert_eq!(editor.copy_requested, captured && selected);
+                assert_eq!(editor.history.document, before);
+                editor.copy_requested = false;
+                editor.status = None;
+                editor.request_copy();
+                assert_eq!((editor.copy_requested, editor.status.clone()), keyboard);
+            }
+        }
+    }
+
+    #[test]
+    fn enter_commits_latest_text_before_requesting_copy_and_command_enter_only_commits() {
+        for modifiers in [egui::Modifiers::NONE, egui::Modifiers::COMMAND] {
+            let ctx = egui::Context::default();
+            let mut editor = overlay_editor();
+            editor.history.document.selection = Some(editor.bounds());
+            editor.start_text(pos2(2.0, 2.0), None);
+            text_frame(&mut editor, &ctx, vec![]).textures_delta.clear();
+            text_frame(
+                &mut editor,
+                &ctx,
+                vec![
+                    Event::Text("Latest text".into()),
+                    key(Key::Enter, modifiers),
+                ],
+            )
+            .textures_delta
+            .clear();
+            assert!(editor.text_draft.is_none());
+            assert_eq!(
+                editor.history.document.annotations[0].text.as_deref(),
+                Some("Latest text")
+            );
+            assert_eq!(editor.copy_requested, modifiers.is_none());
+            assert!(!ctx.memory(|memory| memory.has_focus(text_edit_id())));
+            editor.history.undo();
+            assert!(editor.history.document.annotations.is_empty());
+        }
+    }
+
+    #[test]
+    fn enter_leaves_ime_candidates_to_the_text_editor_until_composition_finishes() {
+        let ctx = egui::Context::default();
+        let mut editor = overlay_editor();
+        editor.history.document.selection = Some(editor.bounds());
+        editor.start_text(pos2(2.0, 2.0), None);
+        text_frame(&mut editor, &ctx, vec![]).textures_delta.clear();
+        text_frame(
+            &mut editor,
+            &ctx,
+            vec![Event::Ime(egui::ImeEvent::Preedit {
+                text: "に".into(),
+                active_range_chars: None,
+            })],
+        )
+        .textures_delta
+        .clear();
+        text_frame(
+            &mut editor,
+            &ctx,
+            vec![key(Key::Enter, egui::Modifiers::NONE)],
+        )
+        .textures_delta
+        .clear();
+        assert!(editor.text_draft.is_some());
+        assert!(!editor.copy_requested);
+        text_frame(
+            &mut editor,
+            &ctx,
+            vec![
+                Event::Ime(egui::ImeEvent::Commit("日".into())),
+                key(Key::Enter, egui::Modifiers::NONE),
+            ],
+        )
+        .textures_delta
+        .clear();
+        assert!(editor.text_draft.is_some());
+        assert!(!editor.copy_requested);
+        let mut release = key(Key::Enter, egui::Modifiers::NONE);
+        if let Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        text_frame(&mut editor, &ctx, vec![release])
+            .textures_delta
+            .clear();
+        text_frame(
+            &mut editor,
+            &ctx,
+            vec![key(Key::Enter, egui::Modifiers::NONE)],
+        )
+        .textures_delta
+        .clear();
+        assert!(editor.copy_requested);
+        assert_eq!(
+            editor.history.document.annotations[0].text.as_deref(),
+            Some("日")
+        );
+    }
+
+    #[test]
+    fn enter_finishes_numeric_input_without_copying_or_committing_text_draft() {
+        for draft in [false, true] {
+            let ctx = egui::Context::default();
+            let mut editor = overlay_editor();
+            editor.history.document.selection = Some(editor.bounds());
+            if draft {
+                editor.start_text(pos2(2.0, 2.0), None);
+                text_frame(&mut editor, &ctx, vec![]).textures_delta.clear();
+            }
+            let mut value = 12.0;
+            for pass in 0..3 {
+                let events = if pass == 2 {
+                    vec![key(Key::Enter, egui::Modifiers::NONE)]
+                } else {
+                    vec![]
+                };
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        editor.shortcuts(&ctx);
+                        let response = ui.add(egui::DragValue::new(&mut value));
+                        if pass == 0 {
+                            response.request_focus();
+                        }
+                        editor.show_text_editor(
+                            &ctx,
+                            Canvas::overlay(canvas_bounds(), editor.size()),
+                        );
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            assert!(!editor.copy_requested);
+            assert_eq!(editor.text_draft.is_some(), draft);
+            assert_eq!(value, 12.0);
+        }
+    }
+
+    #[test]
+    fn enter_does_not_copy_while_a_sidebar_popup_is_open() {
+        let ctx = egui::Context::default();
+        let mut editor = overlay_editor();
+        editor.history.document.selection = Some(editor.bounds());
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![key(Key::Enter, egui::Modifiers::NONE)],
+                ..Default::default()
+            },
+            |_| {
+                egui::Popup::open_id(&ctx, egui::Id::unique("sidebar_popup_test"));
+                editor.shortcuts(&ctx);
+            },
+        );
+        output.textures_delta.clear();
+        assert!(!editor.copy_requested);
+    }
+
+    #[test]
     fn space_toggles_sidebar_but_types_spaces_in_focused_text() {
         let ctx = egui::Context::default();
         let mut editor = text_editor();
@@ -1464,15 +1833,15 @@ mod tests {
             }
         }
         for (tool, expected, forbidden) in [
-            (Tool::Select, "Drag to select a region.", "Color"),
-            (Tool::Line, "Thickness", "Font size"),
-            (Tool::Number, "Size", "Thickness"),
-            (Tool::Text, "Font size", "Thickness"),
-            (Tool::Blur, "Gaussian blur", "Color"),
-            (Tool::Pixelate, "Pixelate", "Color"),
+            (Tool::Select, "Drag to select a region.", "Colour"),
+            (Tool::Line, "Stroke", "Font size"),
+            (Tool::Number, "Click to place 1, 2, 3…", "Stroke"),
+            (Tool::Text, "Font size", "Stroke"),
+            (Tool::Blur, "Gaussian blur", "Colour"),
+            (Tool::Pixelate, "Pixelate", "Colour"),
         ] {
             editor.select_tool(tool);
-            for open in [false, true, true] {
+            for (pass, open) in [false, true, true].into_iter().enumerate() {
                 editor.settings_open = open;
                 let mut output = ctx.run_ui(
                     egui::RawInput {
@@ -1488,7 +1857,8 @@ mod tests {
                     inspect(&shape.shape, &mut text, texture, viewport, &mut image);
                 }
                 assert!(image);
-                if open && text.iter().any(|text| text == "Tool settings") {
+                if pass == 2 {
+                    assert!(text.iter().any(|text| text == "TOOL SETTINGS"), "{text:?}");
                     assert!(
                         text.iter().any(|text| text.contains(expected)),
                         "{tool:?}: {text:?}"
@@ -1583,7 +1953,7 @@ mod tests {
             &mut editor,
             &ctx,
             vec![
-                key(Key::Enter, egui::Modifiers::NONE),
+                key(Key::Enter, egui::Modifiers::SHIFT),
                 Event::Text("Second".into()),
             ],
         )
@@ -2534,6 +2904,42 @@ mod tests {
         click(&mut preview, &ctx, canvas, gear);
         assert!(!preview.settings_open);
         assert!(!preview.history.can_undo());
+    }
+
+    #[test]
+    fn number_sidebar_keeps_canvas_clicks_available_and_previews_the_next_stamp() {
+        let ctx = egui::Context::default();
+        let mut editor = text_editor();
+        editor.select_tool(Tool::Number);
+        editor.settings_open = true;
+        for _ in 0..2 {
+            text_frame(&mut editor, &ctx, vec![]).textures_delta.clear();
+        }
+        for (number, position) in [(1, pos2(500.0, 250.0)), (2, pos2(650.0, 300.0))] {
+            text_frame(
+                &mut editor,
+                &ctx,
+                vec![Event::PointerMoved(position), button(position, true)],
+            )
+            .textures_delta
+            .clear();
+            text_frame(&mut editor, &ctx, vec![button(position, false)])
+                .textures_delta
+                .clear();
+            assert_eq!(
+                editor.history.document.annotations.last().unwrap().number,
+                Some(number)
+            );
+        }
+        let mut output = text_frame(&mut editor, &ctx, vec![]);
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, Shape::Text(text) if text.galley.job.text == "Current: 3")));
+        output.textures_delta.clear();
+        assert!(editor.settings_open);
+        assert_eq!(editor.history.document.selection, Some(editor.bounds()));
+        editor.history.undo();
+        let mut output = text_frame(&mut editor, &ctx, vec![]);
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, Shape::Text(text) if text.galley.job.text == "Current: 2")));
+        output.textures_delta.clear();
     }
 
     #[test]

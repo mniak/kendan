@@ -116,7 +116,7 @@ exits the capture once transient editing controls are dismissed.
 
 ### Copy, blur and number stamps
 
-- **Copy** (first toolbar button, Cmd/Ctrl+C): copies the selected region including
+- **Copy** (first toolbar button, Enter or Cmd/Ctrl+C): copies the selected region including
   annotations to the macOS clipboard and closes the capture overlay on success.
   Copy errors retain the editor. Native clipboard writes are not exercised by tests.
 - **Blur** (`B`): drag a rectangle to preview the effect while moving. A background
@@ -155,8 +155,9 @@ Flameshot binary is used for validation.
 
 Choose the circular text icon or press `T`, then click inside the selection. The
 transparent inline editor sits directly on the image, without a popup frame or help
-box. It accepts multiple lines (`Enter`), accents and clipboard text. Use
-`Cmd/Ctrl+Enter` or click outside to commit; `Esc` cancels the draft before closing
+box. It accepts multiple lines (`Shift+Enter`), accents and clipboard text. Use
+`Cmd/Ctrl+Enter` or click outside to commit; `Enter` commits and copies the capture.
+`Esc` cancels the draft before closing
 anything else. Colour and text size are editable while composing. Double-click a
 committed text annotation to edit it again. Each commit is one undo step.
 
@@ -177,10 +178,15 @@ Space inserts a space; use the gear to adjust settings without leaving the text 
 Controls follow the active tool: stroke colour/thickness, number colour/size, text
 colour/font size, or blur mode and radius/block size. Selection mode does not expose
 irrelevant drawing controls. Each size category retains its own value when switching.
+The sidebar groups controls under an active-tool header, includes preset colour
+swatches plus custom colour, editable size values, and compact shortcut hints.
+Number stamps display the next number in a coloured preview; their toolbar button
+draws its digit explicitly so it remains recognisable without SVG text support.
 
 ## Parallel work ownership rules
 
 The integrator owns manifests, crate roots where shared, and the workspace lockfile.
-Kickoff workers own separate crates. Changes stay uncommitted until explicitly
-authorised. Future worktrees must receive the uncommitted baseline as described in
+Kickoff workers own separate crates. The integrator commits and pushes completed,
+validated implementations under the user's standing authorisation. Future worktrees
+must receive the uncommitted baseline as described in
 the plan; creating a worktree from HEAD alone does not copy this workspace.
