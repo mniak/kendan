@@ -17,19 +17,21 @@ pub(crate) enum Tool {
     Rectangle,
     Ellipse,
     Blur,
+    Pixelate,
     Number,
     Text,
 }
 
 impl Tool {
-    pub const ALL: [(Self, &'static str); 9] = [
+    pub const ALL: [(Self, &'static str); 10] = [
         (Self::Select, "Select (V)"),
         (Self::Pencil, "Pencil (P)"),
         (Self::Line, "Line (D)"),
         (Self::Arrow, "Arrow (A)"),
         (Self::Rectangle, "Rect (R)"),
         (Self::Ellipse, "Ellipse (C)"),
-        (Self::Blur, "Blur (B)"),
+        (Self::Blur, "Gaussian blur (B)"),
+        (Self::Pixelate, "Pixelate (B)"),
         (Self::Number, "Number stamp (N)"),
         (Self::Text, "Text (T); double-click to edit"),
     ];
@@ -76,7 +78,7 @@ impl Annotation {
         }
         let delta = self.points[1] - self.points[0];
         match self.tool {
-            Tool::Rectangle | Tool::Ellipse | Tool::Blur => {
+            Tool::Rectangle | Tool::Ellipse | Tool::Blur | Tool::Pixelate => {
                 delta.x.abs() >= 1.0 && delta.y.abs() >= 1.0
             }
             Tool::Number => self.number.is_some_and(|number| number > 0),

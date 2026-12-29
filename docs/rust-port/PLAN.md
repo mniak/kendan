@@ -8,6 +8,15 @@
 
 ### Wave B: image-backed editing
 
+Interaction update: blur must preview while dragging, via a bounded latest-request
+background worker instead of CPU filtering on each UI event. Keep cancellation and
+generation checks so stale results cannot appear in a new gesture. Final effects and
+export retain full resolution. A single blur tool offers Gaussian blur and Pixelate,
+with mode recorded in each annotation. Text input becomes transparent and frameless
+on the image. Space toggles a left overlay sidebar with tool-specific controls and
+independent size values; text entry retains Space for typing. The sidebar must never
+resize or move the screenshot canvas.
+
 Next requested tool: editable multiline text (`T`). Separate owners implement the
 cosmic-text raster/export/blur-order support and inline egui editing. The integrator
 connects cached committed rasters to the same exported text, adds dependencies and

@@ -30,6 +30,7 @@ pub enum Tool {
     Rectangle,
     Ellipse,
     Blur,
+    Pixelate,
     Number(u32),
     Text,
 }
@@ -176,6 +177,9 @@ fn draw(pixmap: &mut PixmapMut<'_>, annotation: &Annotation) -> Result<(), Strin
     if annotation.tool == Tool::Blur {
         return blur::draw_blur(pixmap, annotation);
     }
+    if annotation.tool == Tool::Pixelate {
+        return blur::draw_pixelate(pixmap, annotation);
+    }
     if let Tool::Number(number) = annotation.tool {
         return number::draw_number(pixmap, annotation, number);
     }
@@ -270,7 +274,7 @@ fn draw(pixmap: &mut PixmapMut<'_>, annotation: &Annotation) -> Result<(), Strin
                 builder.push_oval(rect);
             }
         }
-        Tool::Blur | Tool::Number(_) | Tool::Text => unreachable!(),
+        Tool::Blur | Tool::Pixelate | Tool::Number(_) | Tool::Text => unreachable!(),
     }
     stroke_path(pixmap, builder, &paint, &stroke)
 }

@@ -61,6 +61,41 @@ fn radius(annotation: &Annotation) -> u32 {
     annotation.thickness.clamp(1.0, 30.0).ceil() as u32
 }
 
+struct PixelGrid {
+    left: i64,
+    top: i64,
+    size: i64,
+}
+
+impl PixelGrid {
+    fn new(annotation: &Annotation) -> Self {
+        let a = annotation.points[0];
+        let b = annotation.points[1];
+        Self {
+            left: a.x.min(b.x).floor() as i64,
+            top: a.y.min(b.y).floor() as i64,
+            size: annotation.thickness.clamp(2.0, 64.0).ceil() as i64,
+        }
+    }
+
+    fn start(&self, coordinate: u32, origin: i64) -> i64 {
+        origin + (i64::from(coordinate) - origin).div_euclid(self.size) * self.size
+    }
+
+    fn covering(&self, bounds: Bounds, region: Bounds) -> Bounds {
+        Bounds {
+            left: self
+                .start(bounds.left, self.left)
+                .max(i64::from(region.left)) as u32,
+            top: self.start(bounds.top, self.top).max(i64::from(region.top)) as u32,
+            right: (self.start(bounds.right - 1, self.left) + self.size)
+                .min(i64::from(region.right)) as u32,
+            bottom: (self.start(bounds.bottom - 1, self.top) + self.size)
+                .min(i64::from(region.bottom)) as u32,
+        }
+    }
+}
+
 pub fn blur_patch(
     base: &Image,
     annotations_before: &[Annotation],
@@ -68,21 +103,30 @@ pub fn blur_patch(
 ) -> Result<(Image, u32, u32), String> {
     validate_image(base)?;
     validate_annotation(blur)?;
-    if blur.tool != Tool::Blur {
-        return Err("Blur patch requires a blur annotation".into());
+    if !matches!(blur.tool, Tool::Blur | Tool::Pixelate) {
+        return Err("Blur patch requires a blur or pixelate annotation".into());
     }
     for annotation in annotations_before {
         validate_annotation(annotation)?;
     }
     let target = Bounds::region(blur, base.width, base.height)
         .ok_or("Blur region does not intersect the image")?;
-    let mut needed = target.expanded(radius(blur), base.width, base.height);
+    let mut needed = if blur.tool == Tool::Blur {
+        target.expanded(radius(blur), base.width, base.height)
+    } else {
+        target
+    };
     for annotation in annotations_before.iter().rev() {
-        if annotation.tool == Tool::Blur
+        if matches!(annotation.tool, Tool::Blur | Tool::Pixelate)
             && let Some(region) = Bounds::region(annotation, base.width, base.height)
             && let Some(overlap) = needed.intersection(region)
         {
-            needed = needed.union(overlap.expanded(radius(annotation), base.width, base.height));
+            let sources = if annotation.tool == Tool::Blur {
+                overlap.expanded(radius(annotation), base.width, base.height)
+            } else {
+                PixelGrid::new(annotation).covering(overlap, region)
+            };
+            needed = needed.union(sources);
         }
     }
     let cropped = crop(
@@ -113,6 +157,49 @@ pub fn blur_patch(
         target.bottom - target.top,
     )?;
     Ok((patch, target.left, target.top))
+}
+
+pub(super) fn draw_pixelate(
+    pixmap: &mut PixmapMut<'_>,
+    annotation: &Annotation,
+) -> Result<(), String> {
+    let width = pixmap.width();
+    let Some(region) = Bounds::region(annotation, width, pixmap.height()) else {
+        return Ok(());
+    };
+    let grid = PixelGrid::new(annotation);
+    let data = pixmap.data_mut();
+    let mut top = region.top;
+    while top < region.bottom {
+        let bottom = (grid.start(top, grid.top) + grid.size).min(i64::from(region.bottom)) as u32;
+        let mut left = region.left;
+        while left < region.right {
+            let right =
+                (grid.start(left, grid.left) + grid.size).min(i64::from(region.right)) as u32;
+            let mut channels = [0u32; 4];
+            let count = (right - left) * (bottom - top);
+            for y in top..bottom {
+                let start = ((y * width + left) * 4) as usize;
+                let end = ((y * width + right) * 4) as usize;
+                for pixel in data[start..end].as_chunks::<4>().0 {
+                    for channel in 0..4 {
+                        channels[channel] += u32::from(pixel[channel]);
+                    }
+                }
+            }
+            let average = channels.map(|sum| ((sum + count / 2) / count) as u8);
+            for y in top..bottom {
+                let start = ((y * width + left) * 4) as usize;
+                let end = ((y * width + right) * 4) as usize;
+                for pixel in data[start..end].as_chunks_mut::<4>().0 {
+                    *pixel = average;
+                }
+            }
+            left = right;
+        }
+        top = bottom;
+    }
+    Ok(())
 }
 
 pub(super) fn draw_blur(pixmap: &mut PixmapMut<'_>, annotation: &Annotation) -> Result<(), String> {

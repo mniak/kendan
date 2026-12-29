@@ -3,6 +3,7 @@
 mod document;
 mod effects;
 mod image_editor;
+mod live_blur;
 mod overlay;
 mod preview;
 mod toolbar;

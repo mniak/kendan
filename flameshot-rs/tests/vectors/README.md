@@ -51,6 +51,12 @@ require manual validation; test success alone is not that evidence.
 
 ## Text annotation evidence
 
+Live effect tests additionally exercise bounded latest-only worker requests,
+cancellation, completion without another pointer movement, and preview/export mode
+selection. Sidebar tests assert a fixed full-image coordinate system, contextual
+controls and Space routing to text when appropriate. Transparent input tests assert
+that the editor paints no popup background or instructional panel over the image.
+
 Text tests cover multiline/accented content, shared committed raster and exported
 pixels, clipping, preceding-text blur composition, draft cancellation/commit,
 undo/redo and input shortcut precedence. Native IME sessions and actual pasting into

@@ -23,6 +23,12 @@ pub(crate) struct Preview {
     tool: Tool,
     color: Color32,
     thickness: f32,
+    blur_size: f32,
+    pixelate_size: f32,
+    stamp_size: f32,
+    blur_mode: Tool,
+    tool_colors: [Color32; Tool::ALL.len()],
+    tool_thicknesses: [f32; Tool::ALL.len()],
     text_size: f32,
     text_draft: Option<TextDraft>,
     settings_open: bool,
@@ -35,9 +41,11 @@ pub(crate) struct Preview {
     status: Option<String>,
     status_started: Option<Instant>,
     reported_image_error: Option<String>,
+    reported_effect_error: Option<String>,
     overlay_display: Option<u32>,
     copy_requested: bool,
     effects: crate::effects::EffectCache,
+    live_blur: crate::live_blur::LiveBlur,
 }
 
 impl Preview {
@@ -48,6 +56,12 @@ impl Preview {
             tool: Tool::Select,
             color: color32(config.draw_color),
             thickness: config.draw_thickness.clamp(1, 30) as f32,
+            blur_size: config.draw_thickness.clamp(1, 30) as f32,
+            pixelate_size: 12.0,
+            stamp_size: config.draw_thickness.clamp(1, 30) as f32,
+            blur_mode: Tool::Blur,
+            tool_colors: [color32(config.draw_color); Tool::ALL.len()],
+            tool_thicknesses: [config.draw_thickness.clamp(1, 30) as f32; Tool::ALL.len()],
             text_size: config.draw_font_size.saturating_add(8).clamp(8, 200) as f32,
             text_draft: None,
             settings_open: false,
@@ -60,9 +74,11 @@ impl Preview {
             status: None,
             status_started: None,
             reported_image_error: None,
+            reported_effect_error: None,
             overlay_display: None,
             copy_requested: false,
             effects: crate::effects::EffectCache::default(),
+            live_blur: crate::live_blur::LiveBlur::default(),
         }
     }
 
@@ -272,7 +288,41 @@ impl Canvas {
 }
 
 impl Preview {
+    fn select_tool(&mut self, tool: Tool) {
+        self.tool_colors[self.tool as usize] = self.color;
+        self.tool_thicknesses[self.tool as usize] = self.thickness;
+        self.tool = tool;
+        self.color = self.tool_colors[tool as usize];
+        self.thickness = self.tool_thicknesses[tool as usize];
+        if matches!(tool, Tool::Blur | Tool::Pixelate) {
+            self.blur_mode = tool;
+        }
+    }
+
+    fn annotation_size(&self) -> f32 {
+        match self.tool {
+            Tool::Blur => self.blur_size,
+            Tool::Pixelate => self.pixelate_size,
+            Tool::Number => self.stamp_size,
+            Tool::Text => self.text_size,
+            _ => self.thickness,
+        }
+    }
+
+    fn adjust_size(&mut self, delta: f32) {
+        let (size, min, max) = match self.tool {
+            Tool::Select => return,
+            Tool::Blur => (&mut self.blur_size, 1.0, 30.0),
+            Tool::Pixelate => (&mut self.pixelate_size, 2.0, 64.0),
+            Tool::Number => (&mut self.stamp_size, 1.0, 100.0),
+            Tool::Text => (&mut self.text_size, 8.0, 200.0),
+            _ => (&mut self.thickness, 1.0, 30.0),
+        };
+        *size = (*size + delta).clamp(min, max);
+    }
+
     fn start_text(&mut self, position: Pos2, editing: Option<usize>) {
+        self.select_tool(Tool::Text);
         let annotation = editing
             .map(|index| self.history.document.annotations[index].clone())
             .unwrap_or_else(|| Annotation {
@@ -369,29 +419,44 @@ impl Preview {
             .order(Order::Foreground)
             .fixed_pos(canvas.screen(draft.annotation.points[0]))
             .movable(false)
+            .constrain(false)
             .fade_in(false)
             .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    let response = ui.add(
-                        egui::TextEdit::multiline(draft.annotation.text.get_or_insert_default())
-                            .id(text_edit_id())
-                            .font(FontId::monospace((self.text_size * canvas.scale).max(1.0)))
-                            .text_color(self.color)
-                            .desired_width(280.0)
-                            .desired_rows(2),
-                    );
-                    if request_focus {
-                        response.request_focus();
-                    }
-                    ui.small("Enter: newline · Ctrl/Cmd+Enter: finish · Esc: cancel");
-                });
+                ui.set_clip_rect(canvas.rect);
+                let font = FontId::monospace((self.text_size * canvas.scale).max(1.0));
+                let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
+                    ui.fonts_mut(|fonts| {
+                        fonts.layout_no_wrap(text.as_str().to_owned(), font.clone(), self.color)
+                    })
+                };
+                let width = layouter(ui, draft.annotation.text.as_ref().unwrap(), 0.0)
+                    .size()
+                    .x
+                    + font.size;
+                let response = ui.add(
+                    egui::TextEdit::multiline(draft.annotation.text.get_or_insert_default())
+                        .id(text_edit_id())
+                        .font(font.clone())
+                        .layouter(&mut layouter)
+                        .text_color(self.color)
+                        .frame(egui::Frame::NONE)
+                        .background_color(Color32::TRANSPARENT)
+                        .margin(Vec2::ZERO)
+                        .desired_width(width)
+                        .min_size(vec2(1.0, 0.0))
+                        .desired_rows(1),
+                );
+                if request_focus {
+                    response.request_focus();
+                }
+                response.rect
             });
         if request_focus {
             ctx.options_mut(|options| {
                 options.input_options.surrender_focus_on = surrender_focus_on
             });
         }
-        draft.rect = Some(result.response.rect);
+        draft.rect = Some(result.inner);
     }
 
     fn document(&self) -> &Document {
@@ -407,7 +472,7 @@ impl Preview {
         let mut next = self.history.document.clone();
         next.selection = None;
         self.history.commit(next);
-        self.tool = Tool::Select;
+        self.select_tool(Tool::Select);
     }
 
     fn clear(&mut self) {
@@ -443,6 +508,13 @@ impl Preview {
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             self.escape(ctx, egui::Popup::is_any_open(ctx));
             return;
+        }
+        if !ctx.egui_wants_keyboard_input()
+            && !self.text_draft.as_ref().is_some_and(|draft| draft.focus)
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Space))
+        {
+            self.settings_open = !self.settings_open;
         }
         if self.text_draft.is_some() {
             if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::Enter)) {
@@ -485,46 +557,42 @@ impl Preview {
                 (Key::A, Tool::Arrow),
                 (Key::R, Tool::Rectangle),
                 (Key::C, Tool::Ellipse),
-                (Key::B, Tool::Blur),
+                (Key::B, self.blur_mode),
                 (Key::N, Tool::Number),
                 (Key::T, Tool::Text),
             ] {
                 if input.consume_key(egui::Modifiers::NONE, key)
-                    && (tool != Tool::Blur || self.image.is_some())
+                    && (!matches!(tool, Tool::Blur | Tool::Pixelate) || self.image.is_some())
                 {
-                    self.tool = tool;
+                    self.select_tool(tool);
                 }
             }
             if input.consume_key(egui::Modifiers::NONE, Key::OpenBracket) {
-                if self.tool == Tool::Text {
-                    self.text_size = (self.text_size - 1.0).max(8.0);
-                } else {
-                    self.thickness = (self.thickness - 1.0).max(1.0);
-                }
+                self.adjust_size(-1.0);
             }
             if input.consume_key(egui::Modifiers::NONE, Key::CloseBracket) {
-                if self.tool == Tool::Text {
-                    self.text_size = (self.text_size + 1.0).min(200.0);
-                } else {
-                    self.thickness = (self.thickness + 1.0).min(30.0);
-                }
+                self.adjust_size(1.0);
             }
         });
     }
 
     fn toolbar(&mut self, ctx: &egui::Context, canvas: Canvas) -> ToolbarRegions {
-        let Some(selection) = self.document().selection else {
-            return ToolbarRegions::default();
-        };
+        let selection = self.document().selection;
         if self.gesture.is_some() {
             return ToolbarRegions::default();
         }
+        let mut toolbar_canvas = canvas.rect;
+        if self.settings_open && canvas.rect.width() > 280.0 {
+            toolbar_canvas.min.x = toolbar::settings_rect(canvas.rect).right();
+        }
         let mut regions = ToolbarRegions {
-            buttons: toolbar::button_layout(
-                canvas.screen_rect(selection),
-                canvas.rect,
-                Action::ALL.len(),
-            ),
+            buttons: selection.map_or_else(Vec::new, |selection| {
+                toolbar::button_layout(
+                    canvas.screen_rect(selection),
+                    toolbar_canvas,
+                    Action::ALL.len(),
+                )
+            }),
             settings: None,
         };
         let mut clicked = None;
@@ -539,6 +607,7 @@ impl Preview {
                 _ => true,
             };
             let selected = match action {
+                Action::Tool(Tool::Blur) => matches!(self.tool, Tool::Blur | Tool::Pixelate),
                 Action::Tool(tool) => self.tool == tool,
                 Action::Settings => self.settings_open,
                 _ => false,
@@ -566,7 +635,8 @@ impl Preview {
             }
         }
         match clicked {
-            Some(Action::Tool(tool)) => self.tool = tool,
+            Some(Action::Tool(Tool::Blur)) => self.select_tool(self.blur_mode),
+            Some(Action::Tool(tool)) => self.select_tool(tool),
             Some(Action::Undo) => self.history.undo(),
             Some(Action::Redo) => self.history.redo(),
             Some(Action::Clear) => self.clear(),
@@ -579,48 +649,90 @@ impl Preview {
             Some(Action::Copy) => self.request_copy(),
             None => (),
         }
-        if self.settings_open && self.document().selection.is_some() {
-            let rect = toolbar::settings_rect(canvas.rect, &regions.buttons, vec2(236.0, 126.0));
-            let result = egui::Area::new(egui::Id::unique("preview_tool_settings"))
+        if self.settings_open {
+            let rect = toolbar::settings_rect(canvas.rect);
+            egui::Area::new(egui::Id::unique("preview_tool_settings"))
                 .order(Order::Foreground)
                 .fixed_pos(rect.min)
                 .default_size(rect.size())
                 .movable(false)
+                .constrain(false)
+                .fade_in(false)
                 .show(ctx, |ui| {
+                    ui.set_min_size(rect.size());
+                    ui.set_max_size(rect.size());
+                    ui.set_clip_rect(rect);
+                    ui.painter().rect_filled(rect, 0.0, ui.visuals().panel_fill);
                     ui.visuals_mut().selection.bg_fill = self.ui_color;
                     ui.visuals_mut().selection.stroke =
                         Stroke::new(1.0, contrast_text(self.ui_color));
                     ui.visuals_mut().widgets.active.bg_fill = self.ui_color;
                     ui.visuals_mut().widgets.active.fg_stroke =
                         Stroke::new(1.0, contrast_text(self.ui_color));
-                    egui::Frame::popup(ui.style())
-                        .stroke(Stroke::new(1.0, self.ui_color))
-                        .show(ui, |ui| {
-                            ui.set_width(rect.width() - 16.0);
-                            ui.strong("Tool Settings");
-                            ui.separator();
-                            ui.horizontal(|ui| {
-                                ui.label("Color");
-                                ui.color_edit_button_srgba(&mut self.color);
-                            });
-                            if self.tool == Tool::Text || self.text_draft.is_some() {
-                                ui.label("Text size");
-                                ui.add(
-                                    egui::Slider::new(&mut self.text_size, 8.0..=200.0)
-                                        .suffix(" px"),
-                                );
-                            } else {
-                                ui.label("Thickness");
-                                ui.add(
-                                    egui::Slider::new(&mut self.thickness, 1.0..=30.0)
-                                        .suffix(" px"),
-                                );
-                            }
+                    egui::Frame::NONE.inner_margin(12.0).show(ui, |ui| {
+                        ui.set_width((rect.width() - 24.0).max(0.0));
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            self.tool_settings(ui);
                         });
+                    });
                 });
-            regions.settings = Some(result.response.rect);
+            regions.settings = Some(rect);
         }
         regions
+    }
+
+    fn tool_settings(&mut self, ui: &mut egui::Ui) {
+        ui.strong("Tool settings");
+        ui.separator();
+        if self.tool == Tool::Select {
+            ui.label(
+                "Drag to select a region. Drag inside it to move, or drag its handles to resize.",
+            );
+            return;
+        }
+        if matches!(self.tool, Tool::Blur | Tool::Pixelate) {
+            ui.label("Mode");
+            let mut mode = self.blur_mode;
+            egui::ComboBox::from_id_salt("blur_mode")
+                .selected_text(if mode == Tool::Blur {
+                    "Gaussian blur"
+                } else {
+                    "Pixelate"
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut mode, Tool::Blur, "Gaussian blur");
+                    ui.selectable_value(&mut mode, Tool::Pixelate, "Pixelate");
+                });
+            if mode != self.tool {
+                self.select_tool(mode);
+            }
+            if mode == Tool::Blur {
+                ui.label("Radius");
+                ui.add(egui::Slider::new(&mut self.blur_size, 1.0..=30.0).suffix(" px"));
+            } else {
+                ui.label("Block size");
+                ui.add(egui::Slider::new(&mut self.pixelate_size, 2.0..=64.0).suffix(" px"));
+            }
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.label("Color");
+            ui.color_edit_button_srgba(&mut self.color);
+        });
+        match self.tool {
+            Tool::Number => {
+                ui.label("Size");
+                ui.add(egui::Slider::new(&mut self.stamp_size, 1.0..=100.0).suffix(" px"));
+            }
+            Tool::Text => {
+                ui.label("Font size");
+                ui.add(egui::Slider::new(&mut self.text_size, 8.0..=200.0).suffix(" px"));
+            }
+            _ => {
+                ui.label("Thickness");
+                ui.add(egui::Slider::new(&mut self.thickness, 1.0..=30.0).suffix(" px"));
+            }
+        }
     }
 
     fn handle_at(&self, position: Pos2, scale: f32) -> Option<Handle> {
@@ -669,7 +781,7 @@ impl Preview {
                     vec![position, position]
                 },
                 color: self.color,
-                thickness: self.thickness,
+                thickness: self.annotation_size(),
                 number: if self.tool == Tool::Number {
                     document.next_number()
                 } else {
@@ -826,6 +938,7 @@ impl Preview {
                 paint_annotation(painter, canvas, annotation);
             }
         }
+        self.live_blur.paint(painter, canvas.rect.min, canvas.ratio);
         let dim = Color32::from_black_alpha(self.contrast_opacity);
         if let Some(selection) = document.selection {
             let selected = canvas.screen_rect(selection);
@@ -922,7 +1035,7 @@ impl Preview {
             }
             ui.checkbox(&mut self.show_help, "Show shortcut help");
             if self.show_help {
-                ui.label("V: select / move · P/D/A/R/C: draw · B: blur · N: number · T: text · [ / ]: size");
+                ui.label("V: select / move · P/D/A/R/C: draw · B: blur · N: number · T: text · [ / ]: size · Space: tool settings");
                 ui.label("Text: Enter for newline · Ctrl/Cmd+Enter to finish · Esc to cancel · double-click to edit");
                 ui.label("Ctrl/Cmd+Z: undo · Ctrl/Cmd+Shift+Z: redo · Esc: cancel gesture, then selection");
             }
@@ -950,10 +1063,26 @@ impl Preview {
             self.image.as_ref().map(ImageEditor::base),
             &self.history.document.annotations,
         );
-        if let Some(error) = self.effects.error().map(str::to_owned)
-            && self.status.as_deref() != Some(&error)
-        {
-            self.set_status(error);
+        self.live_blur.update(
+            ui.ctx(),
+            self.image.as_ref().map(ImageEditor::base),
+            &self.history.document.annotations,
+            self.gesture
+                .as_ref()
+                .filter(|gesture| matches!(gesture.kind, GestureKind::Draw))
+                .and_then(|gesture| gesture.document.annotations.last())
+                .filter(|annotation| matches!(annotation.tool, Tool::Blur | Tool::Pixelate)),
+        );
+        let error = self
+            .effects
+            .error()
+            .or_else(|| self.live_blur.error())
+            .map(str::to_owned);
+        if self.reported_effect_error != error {
+            if let Some(error) = &error {
+                self.set_status(error.clone());
+            }
+            self.reported_effect_error = error;
         }
         self.paint(&ui.painter().with_clip_rect(canvas.rect), canvas);
     }
@@ -1132,7 +1261,7 @@ fn paint_annotation(painter: &Painter, canvas: Canvas, annotation: &Annotation) 
                 .collect();
             painter.add(Shape::closed_line(vertices, stroke));
         }
-        Tool::Blur => {
+        Tool::Blur | Tool::Pixelate => {
             painter.rect_stroke(
                 rect,
                 0.0,
@@ -1203,6 +1332,229 @@ mod tests {
         editor.history.document.selection = Some(editor.bounds());
         editor.tool = Tool::Text;
         editor
+    }
+
+    #[test]
+    fn space_toggles_sidebar_but_types_spaces_in_focused_text() {
+        let ctx = egui::Context::default();
+        let mut editor = text_editor();
+        text_frame(&mut editor, &ctx, vec![]).textures_delta.clear();
+        for expected in [true, false] {
+            text_frame(
+                &mut editor,
+                &ctx,
+                vec![key(Key::Space, egui::Modifiers::NONE)],
+            )
+            .textures_delta
+            .clear();
+            assert_eq!(editor.settings_open, expected);
+        }
+        editor.start_text(pos2(300.0, 200.0), None);
+        text_frame(&mut editor, &ctx, vec![]).textures_delta.clear();
+        text_frame(
+            &mut editor,
+            &ctx,
+            vec![
+                Event::Text("First".into()),
+                key(Key::Space, egui::Modifiers::NONE),
+                Event::Text(" word".into()),
+            ],
+        )
+        .textures_delta
+        .clear();
+        assert!(!editor.settings_open);
+        assert_eq!(
+            editor
+                .text_draft
+                .as_ref()
+                .unwrap()
+                .annotation
+                .text
+                .as_deref(),
+            Some("First word")
+        );
+        ctx.memory_mut(|memory| memory.surrender_focus(text_edit_id()));
+        text_frame(
+            &mut editor,
+            &ctx,
+            vec![key(Key::Space, egui::Modifiers::NONE)],
+        )
+        .textures_delta
+        .clear();
+        assert!(editor.settings_open);
+        assert!(editor.text_draft.is_some());
+    }
+
+    #[test]
+    fn inline_text_paints_only_text_and_cursor_at_annotation_origin() {
+        let ctx = egui::Context::default();
+        let mut editor = text_editor();
+        let origin = pos2(300.0, 200.0);
+        editor.start_text(origin, None);
+        editor.text_draft.as_mut().unwrap().annotation.text = Some("On image\nSecond line".into());
+        let canvas = Canvas::overlay(canvas_bounds(), editor.size());
+        fn inspect(shape: &Shape, origin: Pos2, found: &mut bool) {
+            match shape {
+                Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        inspect(shape, origin, found);
+                    }
+                }
+                Shape::Text(text) => {
+                    assert_eq!(text.galley.job.text, "On image\nSecond line");
+                    assert!(text.pos.distance(origin) < 0.1, "{:?}", text.pos);
+                    *found = true;
+                }
+                Shape::Rect(rect) => {
+                    assert!(rect.fill == Color32::TRANSPARENT || rect.rect.width() <= 2.0)
+                }
+                Shape::Noop | Shape::LineSegment { .. } => (),
+                other => panic!("Unexpected inline editor decoration: {other:?}"),
+            }
+        }
+        for pass in 0..2 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(canvas_bounds()),
+                    ..Default::default()
+                },
+                |_| editor.show_text_editor(&ctx, canvas),
+            );
+            if pass == 1 {
+                let mut found = false;
+                for shape in &output.shapes {
+                    inspect(&shape.shape, origin, &mut found);
+                }
+                assert!(found);
+                assert_eq!(
+                    editor.text_draft.as_ref().unwrap().rect.unwrap().min,
+                    origin
+                );
+            }
+            output.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn sidebar_controls_match_tool_and_preserve_image_geometry() {
+        let ctx = egui::Context::default();
+        let mut editor = overlay_editor();
+        editor.history.document.selection = Some(editor.bounds());
+        let viewport = canvas_bounds();
+        egui_extras::install_image_loaders(&ctx);
+        fn inspect(
+            shape: &Shape,
+            text: &mut Vec<String>,
+            texture: egui::TextureId,
+            viewport: Rect,
+            image: &mut bool,
+        ) {
+            match shape {
+                Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        inspect(shape, text, texture, viewport, image);
+                    }
+                }
+                Shape::Text(shape) => text.push(shape.galley.job.text.clone()),
+                Shape::Mesh(mesh) if mesh.texture_id == texture => {
+                    assert_eq!(mesh.calc_bounds(), viewport);
+                    *image = true;
+                }
+                _ => (),
+            }
+        }
+        for (tool, expected, forbidden) in [
+            (Tool::Select, "Drag to select a region.", "Color"),
+            (Tool::Line, "Thickness", "Font size"),
+            (Tool::Number, "Size", "Thickness"),
+            (Tool::Text, "Font size", "Thickness"),
+            (Tool::Blur, "Gaussian blur", "Color"),
+            (Tool::Pixelate, "Pixelate", "Color"),
+        ] {
+            editor.select_tool(tool);
+            for open in [false, true, true] {
+                editor.settings_open = open;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(viewport),
+                        ..Default::default()
+                    },
+                    |ui| editor.show(ui),
+                );
+                let texture = editor.image.as_ref().unwrap().tiles()[0].texture.id();
+                let mut text = Vec::new();
+                let mut image = false;
+                for shape in &output.shapes {
+                    inspect(&shape.shape, &mut text, texture, viewport, &mut image);
+                }
+                assert!(image);
+                if open && text.iter().any(|text| text == "Tool settings") {
+                    assert!(
+                        text.iter().any(|text| text.contains(expected)),
+                        "{tool:?}: {text:?}"
+                    );
+                    assert!(
+                        !text.iter().any(|text| text == forbidden),
+                        "{tool:?}: {text:?}"
+                    );
+                }
+                assert_eq!(ctx.viewport_rect(), viewport);
+                assert_eq!(editor.history.document.selection, Some(editor.bounds()));
+                output.textures_delta.clear();
+            }
+        }
+    }
+
+    #[test]
+    fn tool_sizes_colors_and_blur_mode_survive_switches_and_stamp_annotations() {
+        let ctx = egui::Context::default();
+        let mut editor = overlay_editor();
+        editor.history.document.selection = Some(editor.bounds());
+        editor.select_tool(Tool::Line);
+        editor.thickness = 7.0;
+        editor.color = Color32::BLUE;
+        editor.select_tool(Tool::Pencil);
+        editor.thickness = 3.0;
+        editor.color = Color32::GREEN;
+        editor.blur_size = 8.0;
+        editor.pixelate_size = 16.0;
+        editor.stamp_size = 20.0;
+        editor.text_size = 32.0;
+        for (tool, expected) in [
+            (Tool::Blur, 8.0),
+            (Tool::Pixelate, 16.0),
+            (Tool::Number, 20.0),
+            (Tool::Line, 7.0),
+            (Tool::Pencil, 3.0),
+        ] {
+            editor.select_tool(tool);
+            editor.begin(pos2(15.0, 12.0), 10.0);
+            let mut gesture = editor.gesture.take().unwrap();
+            gesture.update(pos2(25.0, 18.0));
+            let document = gesture.finish().unwrap();
+            let annotation = document.annotations.last().unwrap();
+            assert_eq!(annotation.tool, tool);
+            assert_eq!(annotation.thickness, expected);
+            if tool == Tool::Line {
+                assert_eq!(annotation.color, Color32::BLUE);
+            }
+            if tool == Tool::Pencil {
+                assert_eq!(annotation.color, Color32::GREEN);
+            }
+            editor.history.commit(document);
+        }
+        assert_eq!(editor.text_size, 32.0);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![key(Key::B, egui::Modifiers::NONE)],
+                ..Default::default()
+            },
+            |_| editor.shortcuts(&ctx),
+        );
+        output.textures_delta.clear();
+        assert_eq!(editor.tool, Tool::Pixelate);
+        assert_eq!(editor.history.document.annotations[0].tool, Tool::Blur);
+        assert_eq!(editor.history.document.annotations[1].tool, Tool::Pixelate);
     }
 
     #[test]
@@ -1616,6 +1968,70 @@ mod tests {
             .export(Rect::from_min_max(pos2(2.0, 2.0), pos2(38.0, 22.0)))
             .unwrap();
         assert!(image.rgba.as_chunks::<4>().0.contains(&[255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn live_blur_paints_during_drag_and_clears_on_escape_without_base_uploads() {
+        for tool in [Tool::Blur, Tool::Pixelate] {
+            let ctx = egui::Context::default();
+            let mut editor = overlay_editor();
+            editor.history.document.selection = Some(editor.bounds());
+            editor.select_tool(tool);
+            text_frame(&mut editor, &ctx, vec![]).textures_delta.clear();
+            let texture = editor.image.as_ref().unwrap().tiles()[0].texture.id();
+            editor.begin(pos2(10.0, 8.0), 10.0);
+            editor.gesture.as_mut().unwrap().update(pos2(28.0, 18.0));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut painted = false;
+            while !painted && Instant::now() < deadline {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(canvas_bounds()),
+                        events: vec![button(pos2(500.0, 300.0), true)],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let canvas = Canvas::overlay(canvas_bounds(), editor.size());
+                        editor.show_canvas(ui, canvas);
+                        painted =
+                            editor
+                                .live_blur
+                                .paint(ui.painter(), canvas.rect.min, canvas.ratio);
+                    },
+                );
+                assert!(
+                    !output
+                        .textures_delta
+                        .set
+                        .iter()
+                        .any(|(id, _)| *id == texture)
+                );
+                output.textures_delta.clear();
+                if !painted {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+            assert!(painted, "{tool:?} did not paint during the active gesture");
+            assert!(editor.gesture.is_some());
+            assert!(editor.history.document.annotations.is_empty());
+            text_frame(
+                &mut editor,
+                &ctx,
+                vec![key(Key::Escape, egui::Modifiers::NONE)],
+            )
+            .textures_delta
+            .clear();
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert!(
+                    !editor
+                        .live_blur
+                        .paint(ui.painter(), Pos2::ZERO, Vec2::splat(1.0))
+                );
+            });
+            output.textures_delta.clear();
+            assert!(editor.gesture.is_none());
+            assert!(!editor.history.can_undo());
+        }
     }
 
     #[test]
@@ -2094,7 +2510,7 @@ mod tests {
     }
 
     #[test]
-    fn gear_toggles_compact_settings_and_panel_does_not_start_a_gesture() {
+    fn gear_toggles_full_height_sidebar_and_panel_does_not_start_a_gesture() {
         let ctx = egui::Context::default();
         let mut preview = Preview::new(fs_config::EditorConfig::default());
         let canvas = Canvas::new(Rect::from_min_size(pos2(30.0, 120.0), CANVAS_SIZE * 0.65));
@@ -2108,10 +2524,13 @@ mod tests {
         let regions = frame(&mut preview, &ctx, canvas, vec![], false);
         let panel = regions.settings.unwrap();
         assert!(canvas.rect.contains_rect(panel));
-        assert!(panel.width() < 260.0 && panel.height() < 150.0);
+        assert_eq!(panel.min, canvas.rect.min);
+        assert_eq!(panel.width(), 240.0);
+        assert_eq!(panel.height(), canvas.rect.height());
         assert!(regions.buttons.iter().all(|rect| !rect.intersects(panel)));
         click(&mut preview, &ctx, canvas, panel.min + vec2(20.0, 12.0));
         assert!(preview.settings_open);
+        let gear = regions.buttons.last().unwrap().center();
         click(&mut preview, &ctx, canvas, gear);
         assert!(!preview.settings_open);
         assert!(!preview.history.can_undo());

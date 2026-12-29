@@ -65,7 +65,7 @@ impl EffectCache {
         }
         for (index, annotation) in annotations.iter().enumerate().skip(prefix) {
             let image = match annotation.tool {
-                Tool::Blur => Some((|| {
+                Tool::Blur | Tool::Pixelate => Some((|| {
                     let base = base.ok_or("Blur requires a captured image")?;
                     let before: Vec<_> = annotations[..index]
                         .iter()

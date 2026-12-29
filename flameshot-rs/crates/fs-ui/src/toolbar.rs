@@ -52,7 +52,7 @@ impl Action {
             Self::Cancel => "Cancel selection (Esc); annotations are retained",
             Self::Save => "Save selection as PNG (Ctrl/Cmd+S); unavailable in synthetic preview",
             Self::Copy => "Copy selection (Ctrl/Cmd+C); unavailable in synthetic preview",
-            Self::Settings => "Tool Settings — color, thickness and text size",
+            Self::Settings => "Tool settings (Space)",
         }
     }
 
@@ -87,7 +87,7 @@ impl Action {
             Self::Tool(Tool::Select) => icon!("cursor-move"),
             Self::Tool(Tool::Rectangle) => icon!("square-outline"),
             Self::Tool(Tool::Ellipse) => icon!("circle-outline"),
-            Self::Tool(Tool::Blur) => icon!("pixelate"),
+            Self::Tool(Tool::Blur | Tool::Pixelate) => icon!("pixelate"),
             Self::Tool(Tool::Number) => icon!("circlecount-outline"),
             Self::Tool(Tool::Text) => icon!("text"),
             Self::Undo => icon!("undo-variant"),
@@ -282,44 +282,11 @@ fn grid_capacity(bounds: Rect, size: f32) -> usize {
         * (((bounds.height() + gap).max(0.0) / (size + gap)) as usize)
 }
 
-pub(crate) fn settings_rect(canvas: Rect, buttons: &[Rect], size: Vec2) -> Rect {
-    let bounds = canvas.shrink(4.0);
-    let size = size.min(bounds.size());
-    let gear = buttons.last().copied().unwrap_or(bounds);
-    let mut best = Rect::from_min_size(bounds.min, size);
-    let mut best_score = f32::INFINITY;
-    let xs = [
-        bounds.left(),
-        bounds.right() - size.x,
-        gear.left(),
-        gear.right() - size.x,
-    ];
-    let ys = std::iter::once(bounds.top())
-        .chain(std::iter::once(bounds.bottom() - size.y))
-        .chain(
-            buttons
-                .iter()
-                .flat_map(|rect| [rect.top() - size.y - 8.0, rect.bottom() + 8.0]),
-        );
-    for y in ys {
-        for x in xs {
-            let min = pos2(
-                x.clamp(bounds.left(), bounds.right() - size.x),
-                y.clamp(bounds.top(), bounds.bottom() - size.y),
-            );
-            let rect = Rect::from_min_size(min, size);
-            let overlap: f32 = buttons
-                .iter()
-                .map(|button| rect.intersect(button.expand(4.0)).area().max(0.0))
-                .sum();
-            let score = overlap * 10000.0 + rect.center().distance(gear.center());
-            if score < best_score {
-                best = rect;
-                best_score = score;
-            }
-        }
-    }
-    best
+pub(crate) fn settings_rect(canvas: Rect) -> Rect {
+    Rect::from_min_size(
+        canvas.min,
+        vec2(240.0_f32.min(canvas.width()), canvas.height()),
+    )
 }
 
 #[cfg(test)]
@@ -414,17 +381,14 @@ mod tests {
     }
 
     #[test]
-    fn settings_stays_visible_without_covering_buttons() {
-        let canvas = Rect::from_min_size(pos2(30.0, 120.0), vec2(640.0, 380.0));
-        for selection in [
-            canvas,
-            Rect::from_center_size(canvas.center(), Vec2::splat(2.0)),
-            Rect::from_min_size(canvas.min, vec2(300.0, 220.0)),
-        ] {
-            let buttons = assert_layout(selection, canvas);
-            let panel = settings_rect(canvas, &buttons, vec2(236.0, 126.0));
+    fn settings_is_a_full_height_left_overlay_with_bounded_width() {
+        for size in [vec2(640.0, 380.0), vec2(160.0, 100.0)] {
+            let canvas = Rect::from_min_size(pos2(30.0, 120.0), size);
+            let panel = settings_rect(canvas);
             assert!(canvas.contains_rect(panel));
-            assert!(buttons.iter().all(|rect| !rect.intersects(panel)));
+            assert_eq!(panel.min, canvas.min);
+            assert_eq!(panel.height(), canvas.height());
+            assert_eq!(panel.width(), 240.0_f32.min(canvas.width()));
         }
     }
 }

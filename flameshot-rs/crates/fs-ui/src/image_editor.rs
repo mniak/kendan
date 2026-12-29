@@ -204,6 +204,7 @@ pub(crate) fn render_annotation(annotation: &Annotation) -> Option<fs_render::An
         Tool::Rectangle => fs_render::Tool::Rectangle,
         Tool::Ellipse => fs_render::Tool::Ellipse,
         Tool::Blur => fs_render::Tool::Blur,
+        Tool::Pixelate => fs_render::Tool::Pixelate,
         Tool::Number => fs_render::Tool::Number(annotation.number.unwrap_or(0)),
         Tool::Text => fs_render::Tool::Text,
     };
@@ -354,6 +355,14 @@ mod tests {
         assert_eq!(
             render_annotation(&blur).unwrap().tool,
             fs_render::Tool::Blur
+        );
+        let pixelated = Annotation {
+            tool: Tool::Pixelate,
+            ..blur.clone()
+        };
+        assert_eq!(
+            render_annotation(&pixelated).unwrap().tool,
+            fs_render::Tool::Pixelate
         );
         let annotations = vec![number, blur];
         let expected = fs_render::render(

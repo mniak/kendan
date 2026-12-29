@@ -119,10 +119,13 @@ exits the capture once transient editing controls are dismissed.
 - **Copy** (first toolbar button, Cmd/Ctrl+C): copies the selected region including
   annotations to the macOS clipboard and closes the capture overlay on success.
   Copy errors retain the editor. Native clipboard writes are not exercised by tests.
-- **Blur** (`B`): drag a rectangle over the area to soften. The outline follows the
-  pointer; the Gaussian effect is applied on release and cached, avoiding full-image
-  work on each pointer move. Size controls the blur radius. Prior annotations are
-  blurred; later annotations stay sharp. This is visual blur, not secure redaction.
+- **Blur** (`B`): drag a rectangle to preview the effect while moving. A background
+  worker computes the latest requested region without blocking pointer interaction;
+  large captures use a reduced-resolution live preview, replaced by the full-resolution
+  result on release. In the sidebar choose **Gaussian
+  blur** for a smooth defocus or **Pixelate** for square blocks. Prior annotations
+  are affected; later annotations stay sharp. These are visual effects, not secure
+  redaction.
 - **Number stamp** (`N`): click to place 1, 2, 3… in coloured circles. Undo/redo and
   branching update the next number from the current document; clearing resets it to 1.
   Colour and size controls apply to subsequent stamps. Numbers use the same raster
@@ -151,7 +154,8 @@ Flameshot binary is used for validation.
 ## Text tool
 
 Choose the circular text icon or press `T`, then click inside the selection. The
-inline editor accepts multiple lines (`Enter`), accents and clipboard text. Use
+transparent inline editor sits directly on the image, without a popup frame or help
+box. It accepts multiple lines (`Enter`), accents and clipboard text. Use
 `Cmd/Ctrl+Enter` or click outside to commit; `Esc` cancels the draft before closing
 anything else. Colour and text size are editable while composing. Double-click a
 committed text annotation to edit it again. Each commit is one undo step.
@@ -165,7 +169,16 @@ This first text tool uses a fixed monospace family, with size 8–200 pixels. Fo
 selection, bold/italic and alignment controls remain future additions. Empty drafts
 are discarded; oversized drafts produce a visible error and remain editable.
 
-## Parallel work ownership
+## Tool sidebar
+
+Press **Space** or the gear button to toggle the sidebar. It overlays the left edge
+without resizing the captured image or changing its coordinates. While editing text,
+Space inserts a space; use the gear to adjust settings without leaving the text draft.
+Controls follow the active tool: stroke colour/thickness, number colour/size, text
+colour/font size, or blur mode and radius/block size. Selection mode does not expose
+irrelevant drawing controls. Each size category retains its own value when switching.
+
+## Parallel work ownership rules
 
 The integrator owns manifests, crate roots where shared, and the workspace lockfile.
 Kickoff workers own separate crates. Changes stay uncommitted until explicitly
