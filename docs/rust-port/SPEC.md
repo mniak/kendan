@@ -1,5 +1,10 @@
 # Flameshot-rs — Specification
 
+> Source retention update: the user requested pruning legacy files whose behavior is
+> covered or obsolete. The [legacy audit](LEGACY-AUDIT.md) supersedes earlier blanket
+> retention requirements. Removed-source citations resolve at Git revision
+> `e71d5ed161fd9d1546688f9cfacc8811e1429841`; retained C++ is reference-only.
+
 > Status: draft 1 · Target: faithful Rust port of Flameshot 15.0.0 (Qt6/C++, 27 047 LOC)
 > Companion documents: [DESIGN.md](DESIGN.md), [PLAN.md](PLAN.md)
 

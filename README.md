@@ -1,3 +1,10 @@
+> **Rust port branch:** the active application and build instructions are in
+> [`flameshot-rs/`](flameshot-rs/README.md). The remaining Qt/C++ files are an
+> intentionally incomplete reference corpus, not a supported build target.
+> See the [file-by-file migration audit](docs/rust-port/LEGACY-AUDIT.md) for outstanding
+> features and the source revision used to recover removed files. The upstream
+> documentation below is historical and does not describe the port's current coverage.
+
 <div align="center">
   <p>
     <h1>

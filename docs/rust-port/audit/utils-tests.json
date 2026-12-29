@@ -1,0 +1,361 @@
+[
+  {
+    "path": "src/utils/abstractlogger.cpp",
+    "decision": "retain",
+    "missing_features": ["Multi-target severity logging to stdout, stderr, accumulated strings, and desktop notifications with optional headers", "Notification attachment paths and severity-dependent notification titles"],
+    "evidence": ["flameshot-rs/crates/fs-app/src/main.rs::execute, main (direct println!/eprintln! only)", "flameshot-rs/crates/fs-config/src/lib.rs::Diagnostic::fmt", "flameshot-rs/crates/fs-ui/src/preview.rs::Preview::set_status (in-editor status only)"],
+    "rationale": "Full file reviewed against source base e71d5ed161fd9d1546688f9cfacc8811e1429841. Rust diagnostics cover text reporting but not the logger's implemented routing contract. LogFile is a TODO in C++ and is not counted as a missing feature."
+  },
+  {
+    "path": "src/utils/abstractlogger.h",
+    "decision": "retain",
+    "missing_features": ["Severity/target selection, output-string accumulation, configurable headers, and attached notification paths"],
+    "evidence": ["flameshot-rs/crates/fs-app/src/main.rs::main", "flameshot-rs/crates/fs-config/src/lib.rs::Diagnostic"],
+    "rationale": "The complete header defines the public contract of the still-unported multi-target logger; it is more than Qt type scaffolding."
+  },
+  {
+    "path": "src/utils/colorutils.cpp",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["flameshot-rs/crates/fs-ui/src/toolbar.rs::is_dark", "flameshot-rs/crates/fs-ui/src/toolbar.rs::circle_button", "flameshot-rs/crates/fs-ui/src/preview.rs::contrast_text"],
+    "rationale": "Both complete functions are implemented in Rust: 0.30/0.59/0.11 luma with the equivalent 127.5 byte-space threshold, and +30/-45 contrast adjustment clamped per channel to 0..255. circle_button embeds contrastColor's arithmetic and produces an opaque RGB result like the C++ helper."
+  },
+  {
+    "path": "src/utils/colorutils.h",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["flameshot-rs/crates/fs-ui/src/toolbar.rs::is_dark, circle_button"],
+    "rationale": "The full header only declares the two color helpers whose behavior is present in Rust."
+  },
+  {
+    "path": "src/utils/confighandler.cpp",
+    "decision": "retain",
+    "missing_features": [
+      "User/portable config-path discovery, persistent setters/removal/reset, filesystem watching/re-watching, change notifications, and error/resolution notifications",
+      "Autostart verification and mutation through macOS login items, Linux desktop entries, and Windows Run/App Paths registry entries",
+      "Complete shortcut defaults and recognized action registry, reserved-key rejection, Enter/Return normalization, explicit-over-default precedence, and persistent shortcut reassignment",
+      "Legacy captureActiveMonitor to monitorSelectionMode migration, including explicitly false versus absent values",
+      "Resetting general settings while preserving shortcuts, selecting all available buttons, and persistent shared/per-tool size buckets",
+      "Typed settings/defaults absent from EditorConfig: showDesktopNotification, showAbortNotification, disabledTrayIcon, historyConfirmationToDelete, checkForUpdates, allowMultipleGuiInstances, autoCloseIdleDaemon, startupLaunch, showStartupLaunchMessage, showQuitPrompt, copyURLAfterUpload, antialiasingPinZoom, useJpgForClipboard, useNativeFullscreen, uploadWithoutConfirmation, saveAsFileExtension, saveLastRegion, uploadHistoryMax, uiLanguage, userColors, ignoreUpdateToVersion, keepOpenAppLauncher, predefinedColorPaletteLarge, uploadClientSecret, showSelectionGeometry, showSelectionGeometryHideTime, ignorePrntScrForcesSnipping, captureActiveMonitor, monitorSelectionMode, useX11LegacyScreenshot",
+      "Complete recognized-key and semantic diagnostics for settings not yet parsed by Rust; global error poisoning is deliberately replaced by SPEC D-24, not a pending feature"
+    ],
+    "evidence": ["flameshot-rs/crates/fs-config/src/lib.rs::Config::{from_ini,with_value,shortcut,validate,to_ini}", "flameshot-rs/crates/fs-config/src/settings.rs::EditorConfig, load, apply", "flameshot-rs/crates/fs-config/tests/config.rs::bad_fields_do_not_poison_good_fields_or_discard_unknown_values, duplicates_and_syntax_errors_are_local_diagnostics", "flameshot-rs/crates/fs-app/src/main.rs::read_config", "flameshot-rs/crates/fs-ui/src/preview.rs::Preview::new, shortcuts"],
+    "rationale": "All 874 lines were read. The INI parser and supported editor settings are substantial partial coverage, not full configuration-service parity. Listing the old global-error semantics records a difference, not a recommendation to replace Rust's tested per-field recovery."
+  },
+  {
+    "path": "src/utils/confighandler.h",
+    "decision": "retain",
+    "missing_features": ["Persistent complete settings/shortcut API and defaults beyond EditorConfig", "Autostart, all-buttons/per-tool-size operations, legacy monitor migration, reset/remove operations, config-path discovery", "File-change and error-state notifications and complete validation/error-state API"],
+    "evidence": ["flameshot-rs/crates/fs-config/src/lib.rs::Config", "flameshot-rs/crates/fs-config/src/settings.rs::EditorConfig"],
+    "rationale": "Read all generated getter/setter declarations and public operations. The header documents the remaining configuration contract. The unused cleanUnusedKeys declaration is not treated as an implemented feature."
+  },
+  {
+    "path": "src/utils/desktopfileparse.cpp",
+    "decision": "retain",
+    "missing_features": ["Linux .desktop application discovery and localized Name/Comment fallback", "Desktop Entry parsing of Exec placeholders, icon, categories, terminal mode, application/service type, and NoDisplay filtering", "Directory scanning and single/multiple-category application queries"],
+    "evidence": ["flameshot-rs/crates/fs-platform/src/lib.rs::monitors, capture_monitor (non-macOS paths are unsupported)", "flameshot-rs/crates/fs-ui/src/toolbar.rs::Action::ALL (no application launcher)", "flameshot-rs/crates/fs-config/src/settings.rs::ButtonId::name (TYPE_OPEN_APP is only an ID mapping)"],
+    "rationale": "Full parser reviewed. No Rust application-discovery implementation was found; retaining a launcher button ID does not implement discovery."
+  },
+  {
+    "path": "src/utils/desktopfileparse.h",
+    "decision": "retain",
+    "missing_features": ["Desktop application metadata model with name-based equality and terminal/icon/category metadata", "Localized desktop-file parser and application category query API"],
+    "evidence": ["flameshot-rs/crates/fs-ui/src/toolbar.rs::Action", "flameshot-rs/crates/fs-config/src/settings.rs::ButtonId::name"],
+    "rationale": "The complete DesktopAppData/DesktopFileParser contract remains unported, including its use by Windows shortcut discovery."
+  },
+  {
+    "path": "src/utils/desktopinfo.cpp",
+    "decision": "retain",
+    "missing_features": ["Wayland detection from XDG_SESSION_TYPE or case-insensitive WAYLAND_DISPLAY", "Desktop classification for GNOME, Qtile, sway/river wlroots, Hyprland, KDE, COSMIC and session-variable fallbacks"],
+    "evidence": ["flameshot-rs/crates/fs-platform/src/lib.rs::capture_monitor, monitors (non-macOS unsupported branches)", "flameshot-rs/crates/fs-platform/src/clipboard.rs::write_image (non-macOS unsupported branch)"],
+    "rationale": "Full environment-driven detection read. This is active Linux backend-selection behavior, unlike the unrelated empty WaylandUtils stub."
+  },
+  {
+    "path": "src/utils/desktopinfo.h",
+    "decision": "retain",
+    "missing_features": ["Linux session/desktop classification and Wayland detection API"],
+    "evidence": ["flameshot-rs/crates/fs-platform/src/lib.rs::capture_monitor, monitors"],
+    "rationale": "Header defines the supported desktop classifications used by currently unported Linux behavior. Unused stored environment fields are not counted as missing features."
+  },
+  {
+    "path": "src/utils/dprscaling.cpp",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["flameshot-rs/crates/fs-core/src/dpr.rs::fit_crop, to_device_pixels, to_device_length, to_pixmap_point", "flameshot-rs/crates/fs-core/tests/dpr.rs::fit_crop_mixed_scale_regressions, fit_crop_mismatched_aspect_ratio_never_enlarges_the_smaller_axis, scaled_rectangle_rows, global_points_use_capture_origin_and_ratio, lengths_preserve_fractional_input_and_round_half_away_from_zero"],
+    "rationale": "All four operations and every original test case are covered. Rust intentionally improves fitCrop: independent dimension clamping avoids enlarging an undersized axis when the other exceeds budget. That difference is explicitly tested; invalid scale/size and overflow also receive defined errors."
+  },
+  {
+    "path": "src/utils/dprscaling.h",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["flameshot-rs/crates/fs-core/src/dpr.rs::Fit, fit_crop, to_device_pixels, to_device_length, to_pixmap_point", "flameshot-rs/crates/fs-core/tests/dpr.rs"],
+    "rationale": "The complete Fit and conversion contract has typed Rust equivalents; Qt geometry types are no longer needed for this arithmetic."
+  },
+  {
+    "path": "src/utils/filenamehandler.cpp",
+    "decision": "retain",
+    "missing_features": ["Configured local-time filename expansion and filesystem-safe slash/colon replacement", "Resolving empty/directory/relative/file destinations to normalized absolute screenshot filenames", "Explicit format override, existing-suffix preservation, default PNG suffix, and first-unused _NUM collision numbering", "Locale initialization/error fallback used by filename formatting"],
+    "evidence": ["flameshot-rs/crates/fs-config/src/settings.rs::EditorConfig::filename_pattern, apply", "flameshot-rs/crates/fs-ui/src/preview.rs::Preview::save_requested (fixed screenshot.png dialog suggestion)", "flameshot-rs/crates/fs-render/src/lib.rs::save_png"],
+    "rationale": "Full file reviewed. Rust stores filenamePattern but does not expand it or implement properScreenshotPath/autoNumerateDuplicate. C++ attempts an empty-pattern fallback and trailing-percent stripping but then formats name rather than res; those ineffective steps are not claimed as working behavior."
+  },
+  {
+    "path": "src/utils/filenamehandler.h",
+    "decision": "retain",
+    "missing_features": ["Filename-pattern expansion and normalized, suffix-aware, collision-safe screenshot destination generation"],
+    "evidence": ["flameshot-rs/crates/fs-ui/src/preview.rs::Preview::save_requested", "flameshot-rs/crates/fs-config/src/settings.rs::EditorConfig::filename_pattern"],
+    "rationale": "The full public filename service remains absent. MAX_CHARACTERS is not enforced by the reviewed implementation and is not counted as missing functionality."
+  },
+  {
+    "path": "src/utils/globalvalues.cpp",
+    "decision": "retain",
+    "missing_features": ["Font-metric-derived toolbar size instead of the current fixed 32-point size", "Monochrome and macOS template tray-icon selection; the Rust port has no tray integration"],
+    "evidence": ["flameshot-rs/crates/fs-app/src/main.rs::execute(Command::Version)", "flameshot-rs/crates/fs-ui/src/toolbar.rs::BUTTON_SIZE, Action::icon, circle_button"],
+    "rationale": "Integrator retained this after review: font-responsive sizing and tray icon variants are observable behaviors, not merely Qt resource syntax. Cargo version reporting alone does not cover them."
+  },
+  {
+    "path": "src/utils/globalvalues.h",
+    "decision": "retain",
+    "missing_features": ["Font-responsive button sizing and platform/monochrome tray icon selection contract"],
+    "evidence": ["flameshot-rs/crates/fs-app/src/main.rs::execute(Command::Version)", "flameshot-rs/crates/fs-ui/src/toolbar.rs::Action::icon, BUTTON_SIZE"],
+    "rationale": "Retains declarations for the observable sizing/tray behavior still recorded on globalvalues.cpp."
+  },
+  {
+    "path": "src/utils/history.cpp",
+    "decision": "retain",
+    "missing_features": ["Persistent screenshot/upload thumbnail cache at Windows roaming or XDG cache paths", "PNG preview scaling to the 250x100 bounds, newest-first enumeration and uploadHistoryMax pruning", "Packing/unpacking storage type, deletion token and filename metadata"],
+    "evidence": ["flameshot-rs/crates/fs-ui/src/document.rs::History (in-memory document undo/redo only)", "flameshot-rs/crates/fs-config/src/settings.rs::EditorConfig (no uploadHistoryMax)", "flameshot-rs/crates/fs-ui/src/preview.rs::Preview::save_requested"],
+    "rationale": "All disk-cache and filename metadata operations reviewed. Rust's similarly named History has a different purpose and does not cover this persistent capture history."
+  },
+  {
+    "path": "src/utils/history.h",
+    "decision": "retain",
+    "missing_features": ["Persistent thumbnail history and retention contract", "HistoryFileName storage/deletion-token metadata and pack/unpack API"],
+    "evidence": ["flameshot-rs/crates/fs-ui/src/document.rs::History"],
+    "rationale": "Full header describes disk-backed capture/upload history, not the Rust document undo stack."
+  },
+  {
+    "path": "src/utils/monitorfocus.cpp",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["flameshot-rs/crates/fs-core/src/monitor_focus.rs::monitor_index_at, monitor_without_picker, ActiveMonitorTracker", "flameshot-rs/crates/fs-core/tests/monitor_focus.rs::lookup_obeys_gaps_and_exclusive_edges, picker_is_skipped_only_for_known_cursor_on_monitor, tracker_switches_on_enter_and_retains_active_on_leave_or_unknown, first_edit_permanently_latches_and_recovers_a_lost_enter"],
+    "rationale": "Full implementation is covered: first-match lookup, picker fallback, valid-index switching, ignored leave/unknown events, and permanent first-edit latch. Rust uses Option instead of -1 and additionally validates the initial index. This does not claim that native multi-monitor picker integration is complete."
+  },
+  {
+    "path": "src/utils/monitorfocus.h",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["flameshot-rs/crates/fs-core/src/monitor_focus.rs::ActiveMonitorTracker::{new,active_monitor,monitor_count,is_latched,should_switch_to,pointer_at,pointer_left,begin_editing}", "flameshot-rs/crates/fs-core/tests/monitor_focus.rs"],
+    "rationale": "All declared pure monitor-decision operations and accessors have Rust equivalents with matching tested behavior."
+  },
+  {
+    "path": "src/utils/monitorpreview.cpp",
+    "decision": "retain",
+    "missing_features": ["Interactive per-monitor thumbnail cards with monitor names and 1..9 selection badges/instructions", "Click-to-select monitor events and persistent selected/hover highlighting"],
+    "evidence": ["flameshot-rs/crates/fs-app/src/main.rs::parse_capture (explicit --monitor/default 0 only)", "flameshot-rs/crates/fs-platform/src/macos.rs::monitors (IDs and dimensions only)", "flameshot-rs/crates/fs-ui/src/preview.rs::Preview::capture_overlay (single selected display)"],
+    "rationale": "Read the complete constructor, event handlers and styling. Although implemented as a QWidget, it contains an unported user-facing monitor selection feature, not merely disposable Qt scaffolding."
+  },
+  {
+    "path": "src/utils/monitorpreview.h",
+    "decision": "retain",
+    "missing_features": ["Monitor thumbnail-card selection/highlight state and monitor-selection interaction contract"],
+    "evidence": ["flameshot-rs/crates/fs-app/src/main.rs::Command::Capture, parse_capture", "flameshot-rs/crates/fs-ui/src/preview.rs::Preview::capture_overlay"],
+    "rationale": "The complete widget interface specifies the missing monitor picker interaction; Rust has no matching picker view."
+  },
+  {
+    "path": "src/utils/pathinfo.cpp",
+    "decision": "retain",
+    "missing_features": ["Discover translation catalogues in macOS bundle, application-local and system installation directories"],
+    "evidence": ["flameshot-rs/crates/fs-ui/src/toolbar.rs::Action::icon"],
+    "rationale": "Integrator retained translation deployment/search precedence as an unmet localization requirement; embedded SVG selection is already covered."
+  },
+  {
+    "path": "src/utils/pathinfo.h",
+    "decision": "retain",
+    "missing_features": ["Translation catalogue discovery contract for bundled and installed resources"],
+    "evidence": ["flameshot-rs/crates/fs-ui/src/toolbar.rs::Action::icon"],
+    "rationale": "Retains the missing translation-path API alongside pathinfo.cpp."
+  },
+  {
+    "path": "src/utils/request.cpp",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["flameshot-rs/crates/fs-platform/src/lib.rs::capture_monitor (Linux unsupported; portal feature is tracked under screengrabber.cpp)", "src/utils/request.h::OrgFreedesktopPortalRequestInterface"],
+    "rationale": "Full file is only the generated QtDBus proxy constructor forwarding service/path/interface/connection and a default destructor. It has no screenshot policy or protocol handling to preserve separately."
+  },
+  {
+    "path": "src/utils/request.h",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["flameshot-rs/crates/fs-platform/src/lib.rs::capture_monitor (Linux portal remains unimplemented)", "src/utils/screengrabber.cpp::ScreenGrabber::freeDesktopPortal"],
+    "rationale": "Complete generated qdbusxml2cpp binding only exposes org.freedesktop.portal.Request, asynchronous Close, and Response. This is Qt-only protocol scaffolding; the substantive missing portal request lifecycle is retained in the screengrabber audit entries."
+  },
+  {
+    "path": "src/utils/resizehandles.cpp",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["flameshot-rs/crates/fs-core/src/resize_handles.rs::box_of, handle_center, handle_at, resized, endpoint_at, moved_endpoint, stretched, object_cursor", "flameshot-rs/crates/fs-core/tests/resize_handles.rs"],
+    "rationale": "All eight exported operations and internal edge placement/rescaling rules reviewed against Rust. Inclusive pixel edges, corner priority, flips, noncollapse nudges, nearest endpoint/ties, degenerate-axis stretch, rounding and cursor precedence are covered. Rust additionally defines overflow failure. This removes a duplicated pure utility, not a claim of complete selected-object editor integration."
+  },
+  {
+    "path": "src/utils/resizehandles.h",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["flameshot-rs/crates/fs-core/src/resize_handles.rs::Handle, Cursor, box_of, handle_center, handle_at, resized, endpoint_at, moved_endpoint, stretched, object_cursor"],
+    "rationale": "Every declaration and enum role has a Rust equivalent; the Cursor enum replaces Qt cursor types without losing the decision logic."
+  },
+  {
+    "path": "src/utils/screengrabber.cpp",
+    "decision": "retain",
+    "missing_features": [
+      "Linux freedesktop portal capture: service availability, request token and response subscription before request, parent window handle, URI loading/temp-file cleanup, 15-second timeout and request Close",
+      "Linux direct X11 capture selection and unavailable-portal fallback, including multi-display composition; Windows screen capture and mixed-DPI composition",
+      "Full-desktop multi-monitor compositing on macOS and shared full-desktop capture caching for successive monitor crops",
+      "Automatic current/cursor monitor choice, picker-mode behavior when cursor is unavailable, and interactive monitor picker with cancellation/reentrancy guard",
+      "Picker sorting, initial screen highlight, cyclic arrows/Tab/Backtab navigation, Enter/Space confirmation and number-key monitor selection",
+      "Full-desktop coordinate/monitor crop mapping, Linux composite-scale crop math, mixed-DPI physical-position accumulation and selected-screen access"
+    ],
+    "evidence": ["flameshot-rs/crates/fs-platform/src/macos.rs::capture_monitor, monitors, with_content (single-display ScreenCaptureKit backend)", "flameshot-rs/crates/fs-platform/src/lib.rs::capture_monitor, monitors (non-macOS error stubs)", "flameshot-rs/crates/fs-app/src/main.rs::parse_capture (default monitor 0)", "flameshot-rs/crates/fs-core/src/dpr.rs::fit_crop", "flameshot-rs/crates/fs-core/src/monitor_focus.rs::monitor_without_picker, ActiveMonitorTracker"],
+    "rationale": "All 937 lines reviewed. Native single-monitor macOS capture and pure geometry are covered, but the cross-platform capture service, picker, full-desktop composition and cache are not. Qt's allocation-limit tweak is framework-specific; Rust explicitly limits buffers to 256 MiB."
+  },
+  {
+    "path": "src/utils/screengrabber.h",
+    "decision": "retain",
+    "missing_features": ["Cross-platform/full-desktop capture, portal lifecycle, shared session cache and monitor selection/cropping contract", "Interactive picker navigation/cancel state and selected-monitor access"],
+    "evidence": ["flameshot-rs/crates/fs-platform/src/lib.rs::Capture, Monitor, capture_monitor", "flameshot-rs/crates/fs-platform/src/macos.rs::capture_monitor", "flameshot-rs/crates/fs-app/src/main.rs::Command::Capture"],
+    "rationale": "Full header reviewed. It still specifies meaningful missing capture-service behavior. Unimplemented logicalDesktopGeometry/adjustDevicePixelRatio declarations and unused fields are not counted as working features."
+  },
+  {
+    "path": "src/utils/screenshotsaver.cpp",
+    "decision": "retain",
+    "missing_features": [
+      "Noninteractive destination generation, duplicate numbering and configured extension/filename pattern",
+      "Multi-format saves and JPEG quality; file-type filters with suffix insertion/replacement and configured default format",
+      "Configured/fixed save directory, writable-directory fallback, last-directory persistence, copyPathAfterSave and saveAfterCopy execution",
+      "JPEG-versus-PNG clipboard format selection and explicit macOS public.png/public.jpeg encoded payload plus TIFF fallback contract",
+      "Windows/Linux clipboard publication, KDE Wayland force-image-copy and GNOME deferred clipboard ownership/500ms close fallback",
+      "Desktop notification reporting with attachment paths and save error dialogs"
+    ],
+    "evidence": ["flameshot-rs/crates/fs-ui/src/preview.rs::Preview::{request_save,save_requested,request_copy,copy_requested}", "flameshot-rs/crates/fs-ui/src/image_editor.rs::SaveState", "flameshot-rs/crates/fs-render/src/lib.rs::save_png", "flameshot-rs/crates/fs-platform/src/clipboard.rs::copy_image, write_image", "flameshot-rs/crates/fs-config/src/settings.rs::EditorConfig (some settings parsed but not consumed by save/copy)"],
+    "rationale": "Complete 434-line file reviewed. PNG dialog save and synchronous macOS RGBA clipboard copying are implemented, including overlay lowering/restoration in Rust. They do not cover all output workflows, formats, configuration or other platforms. No native clipboard/capture operation was executed."
+  },
+  {
+    "path": "src/utils/screenshotsaver.h",
+    "decision": "retain",
+    "missing_features": ["Noninteractive and configured multi-format filesystem save API", "Format-specific and cross-platform clipboard save API, save-after-copy and GNOME deferred-copy behavior"],
+    "evidence": ["flameshot-rs/crates/fs-render/src/lib.rs::save_png", "flameshot-rs/crates/fs-platform/src/clipboard.rs::copy_image", "flameshot-rs/crates/fs-ui/src/preview.rs::Preview::save_requested"],
+    "rationale": "All six exported functions reviewed. Rust covers basic PNG save and macOS image copy, but the header still records broader missing output behavior."
+  },
+  {
+    "path": "src/utils/strfparse.cpp",
+    "decision": "retain",
+    "missing_features": ["Local-time/locale-aware expansion of the supported strftime specifier whitelist", "Selective replacement preserving unsupported specifiers and surrounding filename text"],
+    "evidence": ["flameshot-rs/crates/fs-config/src/settings.rs::EditorConfig::filename_pattern, apply", "flameshot-rs/crates/fs-ui/src/preview.rs::Preview::save_requested"],
+    "rationale": "All helpers and format_time_string were read. Rust only preserves the configured pattern as text and suggests screenshot.png; there is no formatter. Empty input returns empty in the C++ implementation."
+  },
+  {
+    "path": "src/utils/strfparse.h",
+    "decision": "retain",
+    "missing_features": ["Safe-whitelist local-time filename formatting API and supporting specifier matching/replacement"],
+    "evidence": ["flameshot-rs/crates/fs-config/src/settings.rs::EditorConfig::filename_pattern", "flameshot-rs/crates/fs-ui/src/preview.rs::Preview::save_requested"],
+    "rationale": "The full header declares the still-unported formatter and its helpers; storing a pattern does not implement expansion."
+  },
+  {
+    "path": "src/utils/systemnotification.cpp",
+    "decision": "retain",
+    "missing_features": ["Config-controlled desktop notifications with title and timeout", "Asynchronous freedesktop Notify with service availability handling and draggable x-kde-urls save-path hints", "Queued macOS/Windows tray notifications"],
+    "evidence": ["flameshot-rs/crates/fs-ui/src/preview.rs::Preview::set_status (editor-local status)", "flameshot-rs/crates/fs-app/src/main.rs::main (stderr errors)", "flameshot-rs/crates/fs-platform/src/lib.rs (no notification API)"],
+    "rationale": "Complete platform branches reviewed. Rust has editor status/terminal diagnostics but no desktop notification backend."
+  },
+  {
+    "path": "src/utils/systemnotification.h",
+    "decision": "retain",
+    "missing_features": ["System notification API with default/custom title, attachment save path and timeout"],
+    "evidence": ["flameshot-rs/crates/fs-ui/src/preview.rs::Preview::set_status", "flameshot-rs/crates/fs-platform/src/lib.rs"],
+    "rationale": "The full two-overload contract remains unimplemented outside the Qt backend."
+  },
+  {
+    "path": "src/utils/valuehandler.cpp",
+    "decision": "retain",
+    "missing_features": [
+      "Full named-color vocabulary accepted by QColor, beyond Rust's basic-name subset",
+      "Key-sequence syntax validation and Enter/Return/main-key normalization",
+      "Existing-directory validation and Pictures/Home/Temp fallback selection",
+      "Button-list availability validation, priority ordering, normalization and platform/build-dependent fallback buttons",
+      "User color list bounds, picker sentinel, palette-size defaults and serialization",
+      "Supported output-extension validation and optional leading-dot normalization",
+      "Region text parsing with x/comma/dot/whitespace separators, signed coordinates/extents, integer range checks and normalized rectangles"
+    ],
+    "evidence": ["flameshot-rs/crates/fs-config/src/settings.rs::Color::parse, apply, parse_buttons, legacy_buttons", "flameshot-rs/crates/fs-config/src/lib.rs::Config::shortcut", "flameshot-rs/crates/fs-config/tests/config.rs::quoted_strings_lists_comments_and_escapes, defaults_and_numeric_boundaries_match_editor_reference, lists_survive_edits_and_shortcut_chords_need_quotes", "flameshot-rs/crates/fs-app/src/main.rs::parse_capture"],
+    "rationale": "All 574 lines reviewed. Rust covers strict booleans, bounded integers, strings, basic/hex RGBA colors, empty filename-pattern fallback and button decoding. It intentionally preserves unknown button IDs rather than normalizing them. Remaining validators/converters are real missing behavior; temporary QApplication management is Qt-only."
+  },
+  {
+    "path": "src/utils/valuehandler.h",
+    "decision": "retain",
+    "missing_features": ["KeySequence, ExistingDir, UserColors, SaveFileExtension and Region validation/conversion contracts", "Complete Color and ButtonList semantics beyond Rust's supported subset"],
+    "evidence": ["flameshot-rs/crates/fs-config/src/settings.rs::Color, apply, parse_buttons", "flameshot-rs/crates/fs-config/src/lib.rs::Value, Config"],
+    "rationale": "All handler declarations read. The abstract QVariant interface itself is Qt-oriented, but this mixed header also records several unported validation/default/serialization behaviors."
+  },
+  {
+    "path": "src/utils/waylandutils.cpp",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["src/utils/waylandutils.cpp::WaylandUtils::waylandDetected (empty body)", "src/utils/desktopinfo.cpp::DesktopInfo::waylandDetected (actual implementation retained)", "flameshot-rs/crates/fs-platform/src/lib.rs::capture_monitor (Linux support tracked separately)"],
+    "rationale": "Read all five lines and searched src references: only this pair references WaylandUtils. Constructor and bool-returning detection body are empty. This is dead/incomplete scaffolding, not a feature implementation."
+  },
+  {
+    "path": "src/utils/waylandutils.h",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["src/utils/waylandutils.cpp::WaylandUtils::waylandDetected", "src/utils/desktopinfo.cpp::DesktopInfo::waylandDetected", "flameshot-rs/crates/fs-platform/src/lib.rs::capture_monitor"],
+    "rationale": "Complete unused declaration-only companion to the empty WaylandUtils stub. Real desktop detection is retained in desktopinfo.*."
+  },
+  {
+    "path": "src/utils/winlnkfileparse.cpp",
+    "decision": "retain",
+    "missing_features": ["Recursive Windows Start Menu .lnk discovery with excluded menu groups", "Shortcut-target existence/.exe/uninstaller filtering, duplicate-target suppression, display-name and icon extraction", "Image OpenWithList registry associations for Graphics/Utility classification", "All-users Start Menu lookup and alphabetically sorted category queries"],
+    "evidence": ["flameshot-rs/crates/fs-platform/src/lib.rs::monitors, capture_monitor (Windows unsupported)", "flameshot-rs/crates/fs-ui/src/toolbar.rs::Action::ALL", "flameshot-rs/crates/fs-config/src/settings.rs::ButtonId::name (TYPE_OPEN_APP ID only)"],
+    "rationale": "All 157 lines reviewed. This is Windows application-launcher discovery, which has no Rust equivalent; Qt container usage does not make the feature Qt-only."
+  },
+  {
+    "path": "src/utils/winlnkfileparse.h",
+    "decision": "retain",
+    "missing_features": ["Windows shortcut application discovery/category-query API and name sorting", "All-users Start Menu and image association lookup contract"],
+    "evidence": ["flameshot-rs/crates/fs-ui/src/toolbar.rs::Action", "flameshot-rs/crates/fs-platform/src/lib.rs"],
+    "rationale": "Full parser/comparator header describes unported Windows launcher functionality."
+  },
+  {
+    "path": "tests/action_options.sh",
+    "decision": "retain",
+    "missing_features": ["Full/screen commands with path, clipboard and raw-image output", "Screen pinning and GUI path/clipboard/geometry/pin/raw final actions", "GUI accept-on-select with clipboard or save dialog", "Combined path+clipboard+raw+pin action execution and corresponding notification behavior"],
+    "evidence": ["flameshot-rs/crates/fs-app/src/main.rs::parse, parse_capture (full/screen and these action flags unsupported)", "flameshot-rs/crates/fs-app/tests/commands.rs::help_is_headless_and_explains_preview_scope, invalid_capture_options_fail_before_requesting_capture", "flameshot-rs/crates/fs-ui/src/preview.rs::Preview::save_requested, copy_requested (editor actions, not CLI parity)"],
+    "rationale": "Read the complete 125-line manual shell fixture without executing it. Rust tests cover headless help/errors/config checking, not these end-to-end final-action combinations. Upload is explicitly excluded by the original fixture and is not counted as a missing test here."
+  },
+  {
+    "path": "tests/path_option.sh",
+    "decision": "retain",
+    "missing_features": ["Screen -p nonexistent-directory errors and relative/absolute destination resolution", "Redundant path normalization and directory destinations using configured strftime filenames", "Implicit PNG suffix, explicit JPEG encoding and _NUM collision numbering with/without a supplied suffix"],
+    "evidence": ["flameshot-rs/crates/fs-app/src/main.rs::parse, parse_capture", "flameshot-rs/crates/fs-ui/src/preview.rs::Preview::save_requested", "flameshot-rs/crates/fs-render/src/lib.rs::save_png", "flameshot-rs/crates/fs-app/tests/commands.rs"],
+    "rationale": "Read every command in the 52-line manual fixture without executing it. Rust has neither the screen -p CLI path nor equivalent path-generation tests; direct PNG file writing does not cover its scenarios."
+  },
+  {
+    "path": "tests/tst_dprscaling.cpp",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["flameshot-rs/crates/fs-core/tests/dpr.rs::fit_crop_mixed_scale_regressions", "flameshot-rs/crates/fs-core/tests/dpr.rs::fit_crop_never_enlarges_matching_aspect_ratios, degenerate_logical_size_preserves_crop_and_reported_ratio", "flameshot-rs/crates/fs-core/tests/dpr.rs::scaled_rectangle_rows, fractional_scaling_preserves_shared_edges_in_both_axes_and_negative_origins", "flameshot-rs/crates/fs-core/tests/dpr.rs::global_points_use_capture_origin_and_ratio, lengths_preserve_fractional_input_and_round_half_away_from_zero"],
+    "rationale": "Read all 242 lines and compared every data row and invariant loop. Rust covers all five crop rows, no-enlargement loop, degenerate logical size, five rectangle rows, whole ratios 1..4, adjacent-edge loop, six point rows and six length rows, with additional negative/overflow/mismatched-aspect tests. cargo test -p fs-core --locked --offline passed all 11 DPR tests during this audit."
+  },
+  {
+    "path": "tests/tst_monitorfocus.cpp",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["flameshot-rs/crates/fs-core/tests/monitor_focus.rs::lookup_obeys_gaps_and_exclusive_edges, picker_is_skipped_only_for_known_cursor_on_monitor", "flameshot-rs/crates/fs-core/tests/monitor_focus.rs::tracker_switches_on_enter_and_retains_active_on_leave_or_unknown, first_edit_permanently_latches_and_recovers_a_lost_enter, tracker_validates_initial_monitor_and_can_latch_without_one"],
+    "rationale": "Read all 194 lines and compared all nine geometry rows, empty layout, five picker rows and all nine tracker tests. Rust combines some cases into loops but retains unset/count state, repeated/invalid enter, nonclearing leave, permanent latch, lost-enter recovery, idempotence and single-monitor switching assertions. All six Rust monitor-focus tests passed during this audit."
+  },
+  {
+    "path": "tests/tst_resizehandles.cpp",
+    "decision": "remove",
+    "missing_features": [],
+    "evidence": ["flameshot-rs/crates/fs-core/tests/resize_handles.rs::box_of_includes_both_points_in_any_order, handle_hit_testing_uses_circular_tolerance_and_corner_priority", "flameshot-rs/crates/fs-core/tests/resize_handles.rs::resizing_moves_only_controlled_edges_and_preserves_flips, endpoint_hit_testing_picks_nearest_and_end_on_ties, moved_endpoints_cannot_collapse_onto_each_other", "flameshot-rs/crates/fs-core/tests/resize_handles.rs::strokes_stretch_and_mirror_without_reordering_points, degenerate_resize_and_stretch_are_defined, cursor_priority_is_handles_then_moving_then_hover"],
+    "rationale": "Read all 370 lines and matched every row: six box cases, twelve hit-test cases plus tiny/empty boxes, fourteen resize cases, seven endpoint cases, six moved-endpoint cases, five stretch cases plus degenerate axis, and fifteen cursor cases. Rust additionally tests tolerance boundaries, all cursor priority combinations, degenerate axes and overflow. All ten Rust resize-handle tests passed during this audit."
+  }
+]

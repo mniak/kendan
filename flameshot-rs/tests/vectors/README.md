@@ -1,5 +1,10 @@
 # Evidence for the initial implementation
 
+Historical C++ references in this index and Rust test comments resolve at commit
+`e71d5ed161fd9d1546688f9cfacc8811e1429841`. Covered source and QtTest files have been
+removed from the working tree following the [legacy audit](../../../docs/rust-port/LEGACY-AUDIT.md).
+Use `git show <revision>:<path>` to inspect the original; the Rust tests are retained.
+
 | Package | Read-only upstream references | Intended verification |
 |---|---|---|
 | Geometry | `tests/tst_dprscaling.cpp`, `tests/tst_monitorfocus.cpp`, `tests/tst_resizehandles.cpp` | Fractional DPR, edge sharing, negative origins, monitor latch, resize crossings |

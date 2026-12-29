@@ -6,6 +6,14 @@
 
 ## 1. Delivery rules and decisions
 
+Legacy audit/pruning requested by the user supersedes previous instructions to keep
+the entire C++ reference tree untouched. Audit every C++ header/implementation and
+Qt UI form, record precise outstanding behavior against current Rust code, and remove
+only covered/dead/Qt-only files. Pin historical citations to
+`e71d5ed161fd9d1546688f9cfacc8811e1429841`. Keep shared assets/licences and pending-feature
+references; disable legacy CI jobs so a deliberately incomplete corpus is not built.
+The audit manifest and checker enforce exhaustive coverage and deletion consistency.
+
 User workflow update: after finishing an implementation and its required checks,
 commit and push the reviewed task changes to `origin/feat/rust-port`. This explicit
 standing authorisation supersedes this roadmap's earlier no-commit default for this

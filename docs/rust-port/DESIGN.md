@@ -1,5 +1,9 @@
 # Flameshot-rs — Design
 
+> Legacy source is now selectively retained according to [LEGACY-AUDIT.md](LEGACY-AUDIT.md).
+> Historical references, including deleted files, resolve at Git revision
+> `e71d5ed161fd9d1546688f9cfacc8811e1429841`. Remaining C++ is not a supported build.
+
 > Status: draft 1 · Companion documents: [SPEC.md](SPEC.md), [PLAN.md](PLAN.md)
 
 ---

@@ -4,6 +4,12 @@ Implementation of the [Rust port plan](../docs/rust-port/PLAN.md). This workspac
 independent of the existing C++ build. It does not build, link to or launch Flameshot
 or Qt.
 
+The legacy C++ tree is now a partial reference corpus. The
+[file-by-file audit](../docs/rust-port/LEGACY-AUDIT.md) lists every remaining feature
+and its source file, plus the evidence for removed files. Shared SVGs, translations
+and licences remain preserved. Use Cargo here; root CMake/Nix/package recipes are
+historical references and are not supported build entrypoints for this branch.
+
 ## Development
 
 Use Rust 1.95 or later (required by eframe 0.38.1). From this directory:
