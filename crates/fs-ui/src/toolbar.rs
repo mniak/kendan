@@ -62,20 +62,12 @@ impl Action {
                 if dark {
                     egui::Image::from_bytes(
                         concat!("bytes://flameshot/white/", $name, ".svg"),
-                        include_bytes!(concat!(
-                            "../../../../data/img/material/white/",
-                            $name,
-                            ".svg"
-                        )),
+                        include_bytes!(concat!("../../../data/img/material/white/", $name, ".svg")),
                     )
                 } else {
                     egui::Image::from_bytes(
                         concat!("bytes://flameshot/black/", $name, ".svg"),
-                        include_bytes!(concat!(
-                            "../../../../data/img/material/black/",
-                            $name,
-                            ".svg"
-                        )),
+                        include_bytes!(concat!("../../../data/img/material/black/", $name, ".svg")),
                     )
                 }
             };

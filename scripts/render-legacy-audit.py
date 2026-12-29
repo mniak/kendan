@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 def main():
-    root = Path(__file__).resolve().parents[2]
+    root = Path(__file__).resolve().parents[1]
     folder = root / "docs/rust-port/audit"
     manifest = json.loads((folder / "manifest.json").read_text())
     groups = [(name, json.loads((folder / name).read_text())) for name in manifest["reports"]]
@@ -16,6 +16,8 @@ def main():
         "# Legacy C++ feature audit",
         "",
         f"Reference revision: `{revision}`. The comparison is against the Rust port at that revision.",
+        "Rust source now lives at repository root (`crates/`, `scripts/`, `tests/`).",
+        "Structured audit evidence preserves historical `flameshot-rs/` paths; table paths below are relocated for current navigation.",
         "",
         f"**{len(entries)} files audited: {len(entries)-removed} retained; {removed} removed.**",
         "",
@@ -57,13 +59,13 @@ def main():
         "",
         "```sh",
         f"git show {revision}:src/utils/dprscaling.cpp",
-        "python3 flameshot-rs/scripts/check-legacy-audit.py",
+        "python3 scripts/check-legacy-audit.py",
         "```",
         "",
-        "The structured records in [audit/](audit/) are authoritative. The checker detects",
+        "The structured records in [docs/rust-port/audit/](docs/rust-port/audit/) are authoritative. The checker detects",
         "missing/duplicate source entries, deleted files with outstanding features, and",
         "filesystem decisions inconsistent with the report. This document is generated with",
-        "`python3 flameshot-rs/scripts/render-legacy-audit.py` after review of those records.",
+        "`python3 scripts/render-legacy-audit.py` after review of those records.",
         "",
     ]
 
@@ -84,10 +86,10 @@ def main():
                     reason = entry["rationale"]
                 if entry.get("retained_path"):
                     reason += f" Retained outside active CI at {entry['retained_path']}."
-                evidence = "<br>".join(cell(item) for item in entry["evidence"]) or "No equivalent yet"
+                evidence = "<br>".join(cell(item.replace("flameshot-rs/", "")) for item in entry["evidence"]) or "No equivalent yet"
                 lines.append(f"| [`{path}`]({url}) | {cell(reason)} | {evidence} |")
             lines.append("")
-    (root / "docs/rust-port/LEGACY-AUDIT.md").write_text("\n".join(lines))
+    (root / "LEGACY-AUDIT.md").write_text("\n".join(lines))
 
 
 if __name__ == "__main__":

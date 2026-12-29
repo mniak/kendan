@@ -2,8 +2,10 @@
 
 Historical C++ references in this index and Rust test comments resolve at commit
 `e71d5ed161fd9d1546688f9cfacc8811e1429841`. Covered source and QtTest files have been
-removed from the working tree following the [legacy audit](../../../docs/rust-port/LEGACY-AUDIT.md).
+removed from the working tree following the [legacy audit](../../LEGACY-AUDIT.md).
 Use `git show <revision>:<path>` to inspect the original; the Rust tests are retained.
+The Cargo workspace and `crates/` are at the repository root. Run `cargo test --workspace`
+there; see the [README](../../README.md) for development commands.
 
 | Package | Read-only upstream references | Intended verification |
 |---|---|---|

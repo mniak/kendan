@@ -6,6 +6,12 @@
 
 ## 1. Delivery rules and decisions
 
+The Rust workspace now lives at the repository root: `Cargo.toml`, `Cargo.lock`,
+`crates/`, `scripts/` and `tests/vectors/`. Run Cargo and helper scripts from that
+root, following the [README](../../README.md). The package and executable are still
+named `flameshot-rs`. The [Legacy audit](../../LEGACY-AUDIT.md) is also at the root;
+the former upstream README is archived at [docs/UPSTREAM-README.md](../UPSTREAM-README.md).
+
 Legacy audit/pruning requested by the user supersedes previous instructions to keep
 the entire C++ reference tree untouched. Audit every C++ header/implementation and
 Qt UI form, record precise outstanding behavior against current Rust code, and remove
@@ -93,7 +99,7 @@ headings, help controls and layout padding from capture mode; retain the synthet
 Temporarily lower the overlay for native save dialogs and restore it on cancellation.
 
 Permission feedback: launching with `cargo run` did not present a distinct app entry
-for the user. Added `flameshot-rs/scripts/bundle-macos.py` to build and ad-hoc sign a
+for the user. Added the bundle helper (now `scripts/bundle-macos.py`) to build and ad-hoc sign a
 development `Flameshot Rust.app` with bundle ID `dev.mniak.flameshot-rs`. Bundle build,
 signature verification and plist lint passed. No permission request was executed by
 the agent. Launch through `open`, enable the bundle in Privacy settings (or add with
@@ -161,8 +167,10 @@ behind capability interfaces. Dependency versions, feature combinations, Rust to
 requirements and supported OS versions are outputs of validation, not promises made
 by the version table in DESIGN. No Qt or C++ belongs in the port's dependency graph.
 
-The existing `src/`, `tests/`, example configuration and assets are read-only reference
-material. Never build the C++ tree, run its QtTest suites or shell tests, or launch an
+The legacy `src/`, original QtTest/shell tests, example configuration and assets are
+reference material, subject to the audit/pruning rules above. Original test sources
+resolve at the pinned historical revision; `tests/vectors/` contains current Rust
+evidence. Never build the C++ tree, run its QtTest suites or shell tests, or launch an
 installed Flameshot binary. All executable verification is of the Rust implementation,
 including small Rust-only native feasibility probes. Reading a script is not permission
 to execute it. This roadmap itself requires no build or application launch.
@@ -240,9 +248,12 @@ Do not let two workers edit different functions in the same file. The editor sta
 machine has one owner throughout phases 4–9; satellites send typed events or commands
 to it rather than changing its transitions.
 
-The proposed Rust workspace lives at `flameshot-rs/`, matching DESIGN §3. All owned
-Rust paths below are relative to that directory; all reference paths are relative to
-the repository root. These are future paths, not a claim that the workspace exists.
+The current root workspace contains `crates/fs-{app,config,core,platform,render,ui}/`,
+helper scripts in `scripts/` and the evidence index in `tests/vectors/`, matching
+DESIGN §3. All owned Rust paths below are relative to the repository root. The
+catalogue also proposes future modules and crates; it is not an inventory of existing
+files. Historical source-reference paths are relative to the root at the pinned base
+revision.
 
 ### 2.2 Interface freeze before fan-out
 
@@ -358,7 +369,7 @@ integration-heavy work delivered in reviewed slices. A dependency means an accep
 contract or delivery is needed; phase gates below specify when a working implementation
 is mandatory. Reference groups R1–R9 are expanded in §3.1.
 
-| ID | Role and deliverable | Owned implementation paths under `flameshot-rs/` | Dependencies | Size | References |
+| ID | Role and deliverable | Owned implementation paths relative to repository root (including planned additions) | Dependencies | Size | References |
 |---|---|---|---|---|---|
 | WP-00 | Architect/integrator: skeleton, contracts, shared wiring, dependency/feature policy, gate and difference records | Shared files listed in §2.3; `crates/fs-core/src/model/`; `crates/fs-app/src/bootstrap/`; `xtask/src/review/` | None | L, ongoing | R1–R9 |
 | WP-01 | Geometry specialist: rectangles, scaling, focus, resize handles, request data validation | `crates/fs-core/src/{geometry,dpr,monitor_focus,resize_handles,request}.rs` | WP-00 | M | R1 |
@@ -395,9 +406,11 @@ launcher/history and upload/update briefs, maintaining one ownership lease at a 
 
 ### 3.1 Source-reference index
 
-These are actual repository paths, not basename-only citations. Workers narrow them to
-symbols and line ranges in their fixtures and record the source base revision. Test
-sources and assets are data to read and transcribe, never commands to run.
+These are repository paths at historical source revision
+`e71d5ed161fd9d1546688f9cfacc8811e1429841`, not basename-only citations or a current
+file inventory. Workers narrow them to symbols and line ranges in their fixtures and
+record that source base revision. Test sources and assets are data to read and
+transcribe, never commands to run.
 
 | Group | Read-only source paths and purpose |
 |---|---|

@@ -1,4 +1,5 @@
 # common
+/target/
 
 .idea
 .cache

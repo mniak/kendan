@@ -30,7 +30,7 @@ fn example_is_preserved_byte_for_byte_and_legacy_ids_are_stable() {
 
 #[test]
 fn original_commented_example_is_valid_and_untouched() {
-    let source = include_str!("../../../../flameshot.example.ini");
+    let source = include_str!("../../../flameshot.example.ini");
     let config = Config::from_ini(source).unwrap();
     assert_eq!(config.to_ini(), source);
     assert!(config.validate().is_empty());

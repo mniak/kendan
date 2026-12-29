@@ -1,6 +1,6 @@
 # Flameshot-rs — Design
 
-> Legacy source is now selectively retained according to [LEGACY-AUDIT.md](LEGACY-AUDIT.md).
+> Legacy source is now selectively retained according to [LEGACY-AUDIT.md](../../LEGACY-AUDIT.md).
 > Historical references, including deleted files, resolve at Git revision
 > `e71d5ed161fd9d1546688f9cfacc8811e1429841`. Remaining C++ is not a supported build.
 
@@ -105,21 +105,28 @@ there are exactly two blur users (§3.4).
 
 ## 3. Crate layout
 
+The Cargo workspace lives at the repository root. Current directories are:
+
 ```
-flameshot-rs/
+./
 ├── Cargo.toml                      workspace
+├── Cargo.lock
 ├── crates/
 │   ├── fs-core/        no deps on UI or platform
 │   ├── fs-config/      depends on fs-core
-│   ├── fs-cli/         depends on fs-core
 │   ├── fs-render/      depends on fs-core
-│   ├── fs-tools/       depends on fs-core, fs-render, fs-config
 │   ├── fs-platform/    depends on fs-core, fs-config
 │   ├── fs-ui/          depends on all of the above
 │   └── fs-app/         the binary
-├── tests/vectors/      conformance vectors transcribed from the C++ source
-└── xtask/              fixture generation and snapshot review helpers
+├── scripts/            macOS bundling and legacy-audit helpers
+└── tests/vectors/      source-derived conformance evidence index
 ```
+
+The remaining design proposes `crates/fs-cli/` (depending on `fs-core`),
+`crates/fs-tools/` (depending on `fs-core`, `fs-render` and `fs-config`) and `xtask/`
+for fixture generation and snapshot review. These are planned additions, not current
+workspace members. Run Cargo commands from the root; see the [README](../../README.md)
+for current build and launch instructions. The executable remains named `flameshot-rs`.
 
 Dependency direction is strictly downward. `fs-core` has no knowledge of rendering,
 platform or UI, which is what makes it unit-testable in CI without a display.

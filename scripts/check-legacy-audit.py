@@ -7,7 +7,7 @@ import sys
 
 
 def main():
-    root = Path(__file__).resolve().parents[2]
+    root = Path(__file__).resolve().parents[1]
     audit = root / "docs/rust-port/audit"
     manifest = json.loads((audit / "manifest.json").read_text())
     revision = manifest["source_revision"]

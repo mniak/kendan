@@ -3,7 +3,11 @@ name: Rust port
 on:
   push:
     paths:
-      - 'flameshot-rs/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**'
+      - 'scripts/**'
+      - 'LEGACY-AUDIT.md'
       - 'docs/rust-port/audit/**'
       - 'src/**'
       - 'tests/**'
@@ -11,7 +15,11 @@ on:
       - '.github/workflows/rust-port.yml'
   pull_request:
     paths:
-      - 'flameshot-rs/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**'
+      - 'scripts/**'
+      - 'LEGACY-AUDIT.md'
       - 'docs/rust-port/audit/**'
       - 'src/**'
       - 'tests/**'
@@ -24,9 +32,6 @@ permissions:
 jobs:
   check:
     runs-on: macos-latest
-    defaults:
-      run:
-        working-directory: flameshot-rs
     steps:
       - uses: actions/checkout@v4
         with:
