@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Kendan icon</title>
+  <desc id="desc">A coral K inside a rounded capture frame with an amber accent.</desc>
+  <defs>
+    <linearGradient id="frame" x1="32" y1="24" x2="224" y2="232" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ff7657"/>
+      <stop offset="1" stop-color="#e63f5a"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="60" fill="#17161d"/>
+  <path d="M52 94V64c0-6.627 5.373-12 12-12h30M162 52h30c6.627 0 12 5.373 12 12v30M204 162v30c0 6.627-5.373 12-12 12h-30M94 204H64c-6.627 0-12-5.373-12-12v-30" fill="none" stroke="url(#frame)" stroke-width="18" stroke-linecap="round"/>
+  <path d="M93 78v100M99 126l55-48M104 122l55 56" fill="none" stroke="#fff7ed" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="166" cy="72" r="15" fill="#ffb74a"/>
+</svg>

@@ -1,0 +1,15 @@
+[package]
+name = "kendan-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+eframe = "0.38.1"
+egui_extras = { version = "0.38.1", default-features = false, features = ["svg"] }
+kendan-config.workspace = true
+kendan-render.workspace = true
+kendan-platform.workspace = true
+raw-window-handle = "0.6.2"
+rfd = "0.18.0"

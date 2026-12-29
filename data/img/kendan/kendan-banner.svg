@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 600" role="img" aria-labelledby="title desc">
+  <title id="title">Kendan</title>
+  <desc id="desc">Kendan capture, annotate, and share identity banner.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1600" y2="600" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#121117"/>
+      <stop offset="0.55" stop-color="#1d1922"/>
+      <stop offset="1" stop-color="#321b27"/>
+    </linearGradient>
+    <linearGradient id="coral" x1="240" y1="120" x2="520" y2="480" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ff9b62"/>
+      <stop offset="0.52" stop-color="#ff654f"/>
+      <stop offset="1" stop-color="#dc365c"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#000" flood-opacity=".32"/>
+    </filter>
+  </defs>
+  <rect width="1600" height="600" rx="48" fill="url(#bg)"/>
+  <path d="M0 510C280 410 430 600 760 490s500-145 840-32v142H0z" fill="#ff654f" opacity=".06"/>
+  <circle cx="1490" cy="85" r="210" fill="#ffb74a" opacity=".06"/>
+  <g filter="url(#shadow)" transform="translate(130 120)">
+    <rect width="360" height="360" rx="86" fill="#17161d" stroke="#3a333e" stroke-width="3"/>
+    <path d="M74 132V91c0-10 8-18 18-18h42M226 73h42c10 0 18 8 18 18v41M286 228v41c0 10-8 18-18 18h-42M134 287H92c-10 0-18-8-18-18v-41" fill="none" stroke="url(#coral)" stroke-width="24" stroke-linecap="round"/>
+    <path d="M130 108v144M139 179l77-70M145 174l76 78" fill="none" stroke="#fff7ed" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="233" cy="101" r="21" fill="#ffb74a"/>
+  </g>
+  <g font-family="Inter, Avenir Next, Segoe UI, sans-serif">
+    <text x="590" y="260" fill="#fff7ed" font-size="132" font-weight="700" letter-spacing="-5">Kendan</text>
+    <text x="600" y="343" fill="#ff8064" font-size="36" font-weight="600" letter-spacing="4">CAPTURE. MARK. SHARE.</text>
+    <text x="600" y="408" fill="#c8c0ca" font-size="29">A fast, native screenshot editor built in Rust.</text>
+  </g>
+  <g fill="none" stroke="#ffb74a" stroke-width="5" stroke-linecap="round">
+    <path d="M1255 346h145M1328 273v145" opacity=".85"/>
+    <circle cx="1328" cy="346" r="103" opacity=".25"/>
+  </g>
+  <rect x="1144" y="492" width="330" height="5" rx="2.5" fill="url(#coral)"/>
+</svg>

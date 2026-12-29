@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/fs-core", "crates/fs-config", "crates/fs-render", "crates/fs-platform", "crates/fs-ui", "crates/fs-app"]
+members = ["crates/kendan-core", "crates/kendan-config", "crates/kendan-render", "crates/kendan-platform", "crates/kendan-ui", "crates/kendan-app"]
 resolver = "2"
 
 [workspace.package]
@@ -9,10 +9,10 @@ license = "GPL-3.0-or-later"
 rust-version = "1.95"
 
 [workspace.dependencies]
-fs-config = { path = "crates/fs-config" }
-fs-ui = { path = "crates/fs-ui" }
-fs-render = { path = "crates/fs-render" }
-fs-platform = { path = "crates/fs-platform" }
+kendan-config = { path = "crates/kendan-config" }
+kendan-ui = { path = "crates/kendan-ui" }
+kendan-render = { path = "crates/kendan-render" }
+kendan-platform = { path = "crates/kendan-platform" }
 
 [profile.dev]
 opt-level = 1

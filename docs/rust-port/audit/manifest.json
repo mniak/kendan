@@ -1,7 +1,0 @@
-{
-  "source_revision": "e71d5ed161fd9d1546688f9cfacc8811e1429841",
-  "reports": ["tools.json", "widgets.json", "config-core-cli.json", "utils-tests.json", "build-packaging.json"],
-  "required_scope": ["src/**/*.cpp", "src/**/*.h", "src/**/*.ui", "tests/*.cpp", "tests/*.sh"],
-  "preserved_resources": ["data/img/", "data/translations/", "LICENSE", "CODE_OF_CONDUCT.md", "SECURITY.md", "docs/", "flameshot.example.ini"],
-  "policy": "Retain files with outstanding behavior; remove fully covered, dead or Qt-only implementation files. Retained C++ is a reference corpus, not a buildable application. Source citations resolve against source_revision after deletion. Shared assets, licences and historical documentation are preserved. Legacy packaging with outstanding distribution features is reference-only."
-}

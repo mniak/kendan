@@ -18,27 +18,27 @@ def main():
         cwd=workspace,
     ))
     target = Path(metadata["target_directory"])
-    bundle = target / "macos" / "Flameshot Rust.app"
-    subprocess.run(["cargo", "build", "--release", "--locked", "-p", "flameshot-rs"],
+    bundle = target / "macos" / "Kendan.app"
+    subprocess.run(["cargo", "build", "--release", "--locked", "-p", "kendan"],
                    cwd=workspace, check=True)
     executable_dir = bundle / "Contents" / "MacOS"
     executable_dir.mkdir(parents=True, exist_ok=True)
-    executable = executable_dir / "flameshot-rs"
-    shutil.copy2(target / "release" / "flameshot-rs", executable)
-    package = next(p for p in metadata["packages"] if p["name"] == "flameshot-rs")
+    executable = executable_dir / "kendan"
+    shutil.copy2(target / "release" / "kendan", executable)
+    package = next(p for p in metadata["packages"] if p["name"] == "kendan")
     with (bundle / "Contents" / "Info.plist").open("wb") as file:
         plistlib.dump({
-            "CFBundleIdentifier": "dev.mniak.flameshot-rs",
-            "CFBundleName": "Flameshot Rust",
-            "CFBundleDisplayName": "Flameshot Rust",
-            "CFBundleExecutable": "flameshot-rs",
+            "CFBundleIdentifier": "dev.mniak.kendan",
+            "CFBundleName": "Kendan",
+            "CFBundleDisplayName": "Kendan",
+            "CFBundleExecutable": "kendan",
             "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": package["version"],
             "CFBundleVersion": package["version"],
             "LSMinimumSystemVersion": "14.0",
             "NSHighResolutionCapable": True,
         }, file)
-    identity = os.environ.get("FLAMESHOT_CODESIGN_IDENTITY", "-")
+    identity = os.environ.get("KENDAN_CODESIGN_IDENTITY", "-")
     subprocess.run(["codesign", "--force", "--sign", identity, str(bundle)], check=True)
     subprocess.run(["codesign", "--verify", "--strict", str(bundle)], check=True)
     print(f"Created {bundle}")
