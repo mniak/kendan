@@ -23,6 +23,7 @@ The mark combines a stylized `K` with capture-frame corners. The amber point rep
 - `kendan-icon.svg`: primary application icon source
 - `kendan-icon-256.png`: raster application icon
 - `kendan-icon-1024.png`: high-resolution raster application icon
+- `Kendan.icns`: macOS application bundle icon
 - `../../../../docs/images/kendan-banner.png`: README banner
 
 The Kendan mark and banner were created for this repository.

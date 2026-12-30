@@ -1,9 +1,16 @@
 #![forbid(unsafe_code)]
 
+mod app;
+mod session;
+mod state;
+
 use std::{env, fs, path::PathBuf, process::ExitCode};
 
 enum Command {
     Help,
+    Resident {
+        hidden: bool,
+    },
     Version,
     Preview,
     PreviewConfig(PathBuf),
@@ -18,7 +25,8 @@ enum Command {
 
 fn parse(args: &[String]) -> Result<Command, String> {
     match args {
-        [] => Ok(Command::Help),
+        [] => Ok(Command::Resident { hidden: false }),
+        [flag] if flag == "--login-start" => Ok(Command::Resident { hidden: true }),
         [flag] if flag == "--help" || flag == "-h" => Ok(Command::Help),
         [flag] if flag == "--version" || flag == "-v" => Ok(Command::Version),
         [command] if command == "preview" => Ok(Command::Preview),
@@ -65,6 +73,7 @@ fn parse_capture(args: &[String]) -> Result<Command, String> {
 
 fn execute(command: Command) -> Result<(), String> {
     match command {
+        Command::Resident { hidden } => run_resident(hidden),
         Command::Help => {
             println!(
                 "Kendan — development build\n\n\
@@ -153,6 +162,36 @@ fn execute(command: Command) -> Result<(), String> {
     }
 }
 
+fn run_resident(hidden: bool) -> Result<(), String> {
+    let instance = match session::Session::acquire() {
+        Ok(instance) => instance,
+        Err(error) if error == "another instance is running" && !hidden => {
+            return session::Session::show_existing();
+        }
+        Err(error) => return Err(error),
+    };
+    eframe::run_native(
+        "Kendan",
+        eframe::NativeOptions {
+            viewport: eframe::egui::ViewportBuilder::default()
+                .with_inner_size([560.0, 760.0])
+                .with_min_inner_size([540.0, 720.0])
+                .with_visible(!hidden),
+            ..Default::default()
+        },
+        Box::new(move |cc| {
+            egui_extras::install_image_loaders(&cc.egui_ctx);
+            instance.set_context(cc.egui_ctx.clone());
+            Ok(Box::new(app::ResidentApp::new(
+                instance,
+                hidden,
+                cc.egui_ctx.clone(),
+            )?))
+        }),
+    )
+    .map_err(|error| error.to_string())
+}
+
 fn read_config(path: &std::path::Path) -> Result<kendan_config::Config, String> {
     let text = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     kendan_config::Config::from_ini(&text).map_err(|error| error.to_string())
@@ -181,8 +220,15 @@ mod tests {
     }
 
     #[test]
-    fn default_does_not_open_a_window() {
-        assert!(matches!(parse(&[]), Ok(Command::Help)));
+    fn default_opens_the_resident_app() {
+        assert!(matches!(
+            parse(&[]),
+            Ok(Command::Resident { hidden: false })
+        ));
+        assert!(matches!(
+            parse(&["--login-start".into()]),
+            Ok(Command::Resident { hidden: true })
+        ));
     }
 
     #[test]

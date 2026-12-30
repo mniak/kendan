@@ -10,3 +10,11 @@ kendan-config.workspace = true
 kendan-ui.workspace = true
 kendan-platform.workspace = true
 kendan-render.workspace = true
+global-hotkey = "0.11"
+auto-launch = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+eframe = "0.38.1"
+objc2-core-graphics = "0.3.2"
+egui_extras = { version = "0.38.1", default-features = false }

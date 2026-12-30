@@ -34,7 +34,9 @@ pub struct OverlayGeometry {
 mod macos;
 
 #[cfg(target_os = "macos")]
-pub use macos::{capture_monitor, monitors, request_permission};
+pub use macos::{
+    capture_monitor, monitor_at_cursor, monitors, request_permission, screen_recording_allowed,
+};
 
 #[cfg(target_os = "macos")]
 pub use macos::overlay::{configure_capture_overlay, overlay_geometry, set_capture_overlay_level};
@@ -67,6 +69,11 @@ pub fn monitors() -> Result<Vec<Monitor>, String> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn capture_monitor(_index: usize) -> Result<Capture, String> {
+    Err("Screen capture is currently supported only on macOS 14.0 or later".into())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn screen_recording_allowed() -> Result<bool, String> {
     Err("Screen capture is currently supported only on macOS 14.0 or later".into())
 }
 

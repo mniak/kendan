@@ -5,6 +5,7 @@ use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyClass;
 use objc2::{AnyThread, sel};
+use objc2_app_kit::{NSEvent, NSScreen};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBlendMode, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
@@ -12,6 +13,7 @@ use objc2_core_graphics::{
     CGRequestScreenCaptureAccess, kCGColorSpaceSRGB,
 };
 use objc2_foundation::{NSArray, NSError, NSOperatingSystemVersion, NSProcessInfo};
+use objc2_foundation::{NSNumber, ns_string};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
     SCStreamErrorCode, SCStreamErrorDomain, SCWindow,
@@ -22,8 +24,49 @@ use crate::{Capture, Monitor};
 
 pub(crate) mod overlay;
 
+pub fn monitor_at_cursor() -> Result<usize, String> {
+    let mtm = objc2::MainThreadMarker::new()
+        .ok_or_else(|| "Cursor monitor lookup requires the main thread".to_string())?;
+    autoreleasepool(|_| {
+        let cursor = NSEvent::mouseLocation();
+        let display_id = NSScreen::screens(mtm)
+            .iter()
+            .find(|screen| {
+                let frame = screen.frame();
+                cursor.x >= frame.origin.x
+                    && cursor.x <= frame.origin.x + frame.size.width
+                    && cursor.y >= frame.origin.y
+                    && cursor.y <= frame.origin.y + frame.size.height
+            })
+            .and_then(|screen| {
+                screen
+                    .deviceDescription()
+                    .objectForKey(ns_string!("NSScreenNumber"))
+            })
+            .and_then(|value| {
+                value
+                    .downcast_ref::<NSNumber>()
+                    .map(|value| value.unsignedIntValue())
+            })
+            .ok_or_else(|| "The cursor is outside every available display".to_string())?;
+        with_content(move |content, sender| {
+            let result = sorted_displays(content)
+                .iter()
+                // SAFETY: the display is retained by the shareable-content snapshot for this call.
+                .position(|display| unsafe { display.displayID() } == display_id)
+                .ok_or_else(|| "The cursor display changed while resolving it".to_string());
+            let _ = sender.send(result);
+        })
+    })
+}
+
 const TIMEOUT: Duration = Duration::from_secs(15);
 const PERMISSION_HELP: &str = "Screen Recording access is required. With cargo run, macOS may list the terminal host rather than Kendan. For a separate app identity, build with python3 scripts/bundle-macos.py and launch Kendan.app using open --args request-permission. Enable it in System Settings > Privacy & Security > Screen & System Audio Recording, then reopen the app.";
+
+/// Checks screen-recording access without showing a system prompt.
+pub fn screen_recording_allowed() -> Result<bool, String> {
+    availability().map(|()| CGPreflightScreenCaptureAccess())
+}
 
 /// Explicitly asks macOS for screen-recording access, potentially showing a system prompt.
 /// Call only in response to a permission command; capture itself never requests permission.
